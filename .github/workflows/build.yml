@@ -127,33 +127,29 @@ jobs:
           fi
           echo "NoMount Built-in injetado com sucesso!"
 
-      - name: Apply Local TCP BBRv3, NTSync & Unicode Bypass Patches
+      - name: Apply Local TCP BBRv3, NTSync & Unicode Fix
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          for p in \
-            "0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch" \
-            "ntsync_base.patch" \
-            "ntsync_compat_android13-5.15.patch" \
-            "unicode_bypass_fix_6.1-.patch"; do
-            if [ ! -f "$GITHUB_WORKSPACE/$p" ]; then
-              echo "ERRO: Arquivo $p nao encontrado na raiz do repositorio!"
+          for p in "$GITHUB_WORKSPACE/0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch" "$GITHUB_WORKSPACE/ntsync_base.patch" "$GITHUB_WORKSPACE/ntsync_compat_android13-5.15.patch" "$GITHUB_WORKSPACE/unicode_bypass_fix_6.1-.patch"; do
+            if [ ! -f "$p" ]; then
+              echo "ERRO: Patch $p nao encontrado na raiz do repositorio!"
               exit 1
             fi
-            patch -p1 --forward < "$GITHUB_WORKSPACE/$p"
+            patch -p1 --forward < "$p"
             REJ=$(find . -name '*.rej' -print -quit)
             if [ -n "$REJ" ]; then
               echo "ERRO CRITICO: Patch $p deixou rejeicao em $REJ"
               exit 1
             fi
-            echo "Patch $p aplicado com sucesso!"
           done
+          echo "Patches BBRv3, NTSync e Unicode Fix aplicados com sucesso!"
 
       - name: Generate zchip_optimize.fragment
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
           cat << 'EOF' > arch/arm64/configs/zchip_optimize.fragment
-          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS + NOMOUNT
+          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS
           CONFIG_KSU=y
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
@@ -166,7 +162,6 @@ jobs:
           CONFIG_KSU_SUSFS_SUS_MAP=y
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
-          CONFIG_NOMOUNT=y
 
           # 2. IDENTIFICACAO E FULL LTO
           CONFIG_LOCALVERSION=""
@@ -200,23 +195,22 @@ jobs:
           CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_WIREGUARD=y
 
-          # 6. ARMAZENAMENTO, OTG E DRIVERS (F2FS + EXFAT + NTFS3 + CIFS + NTSYNC)
+          # 6. ARMAZENAMENTO E OTG (F2FS + EXFAT + NTFS3 + CIFS)
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_FUSE_BPF=y
           CONFIG_EXFAT_FS=y
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
-          CONFIG_NTSYNC=y
 
           # 7. SEGURANCA
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
+          CONFIG_NOMOUNT=y
+          CONFIG_NTSYNC=y
           EOF
 
-          printf '#!/bin/sh
-echo "-Zeus-Kernel"
-' > scripts/setlocalversion
+          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
