@@ -16,7 +16,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Free Disk Space and Setup Swap 16GB
+      - name: Free Disk Space and Setup Swap 24GB
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /opt/hostedtoolcache/CodeQL
           sudo swapoff -a || true
@@ -145,6 +145,7 @@ jobs:
           fi
           echo "Patches BBRv3, NTSync e Unicode Fix aplicados com sucesso!"
 
+
       - name: Generate zchip_optimize.fragment
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -203,16 +204,14 @@ jobs:
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
 
-          # 7. SEGURANCA E EXCLUSIVIDADES (BBG + NOMOUNT + NTSYNC)
+          # 7. SEGURANCA
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
           CONFIG_NOMOUNT=y
           CONFIG_NTSYNC=y
           EOF
 
-          printf '#!/bin/sh
-echo "-Zeus-Kernel"
-' > scripts/setlocalversion
+          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
