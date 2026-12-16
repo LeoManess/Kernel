@@ -16,15 +16,15 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Free Disk Space and Setup Swap 24GB
+      - name: Free Disk Space and Setup Swap 16GB
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /opt/hostedtoolcache/CodeQL
           sudo swapoff -a || true
-          sudo rm -f /swapfile
-          sudo fallocate -l 24G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          sudo rm -f /swapfile /mnt/swapfile
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
           df -h
 
       - name: Setup Build Environment and Dependencies
@@ -131,18 +131,18 @@ jobs:
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          for p in "$GITHUB_WORKSPACE/0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch" "$GITHUB_WORKSPACE/ntsync_base.patch" "$GITHUB_WORKSPACE/ntsync_compat_android13-5.15.patch" "$GITHUB_WORKSPACE/unicode_bypass_fix_6.1-.patch"; do
-            if [ ! -f "$p" ]; then
-              echo "ERRO: Patch $p nao encontrado na raiz do repositorio!"
+          for p in 0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch ntsync_base.patch ntsync_compat_android13-5.15.patch unicode_bypass_fix_6.1-.patch; do
+            if [ ! -f "$GITHUB_WORKSPACE/$p" ]; then
+              echo "ERRO: Arquivo $p nao encontrado na raiz do repositorio!"
               exit 1
             fi
-            patch -p1 --forward < "$p"
-            REJ=$(find . -name '*.rej' -print -quit)
-            if [ -n "$REJ" ]; then
-              echo "ERRO CRITICO: Patch $p deixou rejeicao em $REJ"
-              exit 1
-            fi
+            patch -p1 --forward < "$GITHUB_WORKSPACE/$p"
           done
+          REJ=$(find . -name '*.rej' -print -quit)
+          if [ -n "$REJ" ]; then
+            echo "ERRO CRITICO: Patch local deixou rejeicao em $REJ"
+            exit 1
+          fi
           echo "Patches BBRv3, NTSync e Unicode Fix aplicados com sucesso!"
 
       - name: Generate zchip_optimize.fragment
@@ -203,14 +203,16 @@ jobs:
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
 
-          # 7. SEGURANCA
+          # 7. SEGURANCA E EXCLUSIVIDADES (BBG + NOMOUNT + NTSYNC)
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
           CONFIG_NOMOUNT=y
           CONFIG_NTSYNC=y
           EOF
 
-          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
+          printf '#!/bin/sh
+echo "-Zeus-Kernel"
+' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
