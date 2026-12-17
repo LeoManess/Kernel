@@ -83,31 +83,27 @@ jobs:
 
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          python3 - << 'PYEOF'
-          import os, glob, re
+          python3 -c '
+          with open("kernel/policy/app_profile.c", "r") as f:
+              c = f.read()
+          hdrs = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          if "#include <linux/susfs_def.h>" not in c:
+              c = hdrs + c
+          if "susfs_is_current_ksu_domain" not in c:
+              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
+          c = c.replace("for_each_thread (p, t)", "for_each_thread (current, t)")
+          c = c.replace("for_each_thread(p, t)", "for_each_thread(current, t)")
+          with open("kernel/policy/app_profile.c", "w") as f:
+              f.write(c)
 
-          if os.path.exists("kernel/policy/app_profile.c"):
-              with open("kernel/policy/app_profile.c", "r") as f:
-                  s = f.read()
-              if "susfs_def.h" not in s:
-                  s = '#include <linux/susfs_def.h>\n' + s
-              if "susfs_is_current_ksu_domain" not in s and "ksu_seccomp_allow_cache" in s:
-                  s = s.replace("void ksu_seccomp_allow_cache", "#ifdef CONFIG_KSU_SUSFS\nextern bool susfs_is_current_ksu_domain(void);\n#endif\nvoid ksu_seccomp_allow_cache", 1)
-              s = re.sub(r'\bp->(real_cred|cred|pid|tgid|comm)\b', r'current->\1', s)
-              with open("kernel/policy/app_profile.c", "w") as f:
-                  f.write(s)
-
-          if os.path.exists("kernel/hook/setuid_hook.c"):
-              with open("kernel/hook/setuid_hook.c", "r") as f:
-                  s = f.read()
-              if "susfs_def.h" not in s:
-                  s = '#include <linux/susfs_def.h>\n' + s
-              with open("kernel/hook/setuid_hook.c", "w") as f:
-                  f.write(s)
-
-          for r in glob.glob("**/*.rej", recursive=True):
-              os.remove(r)
-          PYEOF
+          with open("kernel/hook/setuid_hook.c", "r") as f:
+              s = f.read()
+          if "#include <linux/susfs_def.h>" not in s:
+              s = "#include <linux/susfs_def.h>\n" + s
+          with open("kernel/hook/setuid_hook.c", "w") as f:
+              f.write(s)
+          '
+          rm -f kernel/policy/app_profile.c.rej kernel/hook/setuid_hook.c.rej
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
           REJ=$(find . -name '*.rej' -print -quit)
