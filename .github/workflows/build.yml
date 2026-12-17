@@ -21,10 +21,14 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo swapoff -a || true
           sudo rm -f /swapfile /mnt/swapfile
-          sudo fallocate -l 20G /mnt/swapfile
+          sudo fallocate -l 12G /mnt/swapfile
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
           df -h
 
       - name: Setup Build Environment and Dependencies
@@ -127,7 +131,7 @@ jobs:
           fi
           echo "NoMount Built-in injetado com sucesso!"
 
-      - name: Apply Local BBRv3, NTSync and Unicode Fix Patches
+      - name: Apply BBRv3, NTSync and Unicode Bypass Fix (Local)
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -141,7 +145,7 @@ jobs:
           sed -i '/^config NTSYNC$/,/^help$/ s/tristate/bool/' drivers/misc/Kconfig
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: Patch local deixou rejeicao em $REJ"
+            echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
             exit 1
           fi
           echo "Patches BBRv3, NTSync e Unicode Fix aplicados com sucesso!"
@@ -204,7 +208,7 @@ jobs:
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
 
-          # 7. SEGURANCA E EXTRAS
+          # 7. SEGURANCA
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
           CONFIG_NOMOUNT=y
@@ -217,13 +221,12 @@ jobs:
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
+          sudo mkdir -p /mnt/out /mnt/tmp && sudo chown -R $USER:$USER /mnt/out /mnt/tmp
           cd $GITHUB_WORKSPACE/gki_kernel
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
-          sudo mkdir -p /mnt/out && sudo chown -R $USER:$USER /mnt/out
-          sudo rm -rf /mnt/tmp && sudo mkdir -p /mnt/tmp && sudo chmod 1777 /mnt/tmp
           ccache -z
-          TMPDIR=/mnt/tmp OUT_DIR=/mnt/out SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          TMPDIR=/mnt/tmp OUT_DIR=/mnt/out FILES="" BUILD_BOOT_IMG=0 SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
