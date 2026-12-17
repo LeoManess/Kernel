@@ -142,7 +142,7 @@ jobs:
           sed -i '/^config NTSYNC$/,/^help$/ s/tristate/bool/' drivers/misc/Kconfig
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: Patch local deixou rejeicao em $REJ"
+            echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
             exit 1
           fi
           echo "Patches BBRv3, NTSync e Unicode Fix aplicados com sucesso!"
@@ -205,16 +205,14 @@ jobs:
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
 
-          # 7. SEGURANCA
+          # 7. SEGURANCA E RECURSOS EXCLUSIVOS
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
           CONFIG_NOMOUNT=y
           CONFIG_NTSYNC=y
           EOF
 
-          printf '#!/bin/sh
-echo "-Zeus-Kernel"
-' > scripts/setlocalversion
+          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
@@ -223,8 +221,8 @@ echo "-Zeus-Kernel"
           cd $GITHUB_WORKSPACE/gki_kernel
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
-          ccache -z
           sudo mkdir -p /mnt/out && sudo chown -R $USER:$USER /mnt/out
+          ccache -z
           OUT_DIR=/mnt/out SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
