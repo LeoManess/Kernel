@@ -16,7 +16,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Free Disk Space and Setup Swap 20GB
+      - name: Free Disk Space and Setup Swap 24GB
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo swapoff -a || true
@@ -122,25 +122,21 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash -s master
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: NoMount deixou rejeicao em $REJ"
+            echo "ERRO CRITICO: NoMount patch deixou rejeicao em $REJ"
             exit 1
           fi
           echo "NoMount Built-in injetado com sucesso!"
 
-      - name: Apply Local BBRv3, NTSync and Unicode Bypass Fix
+      - name: Apply Local BBRv3, NTSync and Unicode Bypass Fix Patches
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          for p in \
-            "$GITHUB_WORKSPACE/0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch" \
-            "$GITHUB_WORKSPACE/ntsync_base.patch" \
-            "$GITHUB_WORKSPACE/ntsync_compat_android13-5.15.patch" \
-            "$GITHUB_WORKSPACE/unicode_bypass_fix_6.1-.patch"; do
-            if [ ! -f "$p" ]; then
+          for p in             "0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch"             "ntsync_base.patch"             "ntsync_compat_android13-5.15.patch"             "unicode_bypass_fix_6.1-.patch"; do
+            if [ ! -f "$GITHUB_WORKSPACE/$p" ]; then
               echo "ERRO: Arquivo $p nao encontrado na raiz do repositorio!"
               exit 1
             fi
-            patch -p1 --forward < "$p"
+            patch -p1 --forward < "$GITHUB_WORKSPACE/$p"
           done
           sed -i '/^config NTSYNC$/,/^help$/ s/tristate/bool/' drivers/misc/Kconfig
           REJ=$(find . -name '*.rej' -print -quit)
@@ -154,7 +150,7 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
           cat << 'EOF' > arch/arm64/configs/zchip_optimize.fragment
-          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS + NOMOUNT
+          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS
           CONFIG_KSU=y
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
@@ -167,7 +163,6 @@ jobs:
           CONFIG_KSU_SUSFS_SUS_MAP=y
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
-          CONFIG_NOMOUNT=y
 
           # 2. IDENTIFICACAO E FULL LTO
           CONFIG_LOCALVERSION=""
@@ -192,7 +187,7 @@ jobs:
           CONFIG_ZSMALLOC=y
           CONFIG_COMPACTION=y
 
-          # 5. REDE E ESTABILIDADE DE PING (BBRv3 + CAKE + FQ_CODEL + WIREGUARD)
+          # 5. REDE E ESTABILIDADE DE PING (BBR + CAKE + FQ_CODEL + WIREGUARD)
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_BBR=y
@@ -201,21 +196,24 @@ jobs:
           CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_WIREGUARD=y
 
-          # 6. ARMAZENAMENTO, OTG E NTSYNC (F2FS + EXFAT + NTFS3 + CIFS)
+          # 6. ARMAZENAMENTO E OTG (F2FS + EXFAT + NTFS3 + CIFS)
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_FUSE_BPF=y
           CONFIG_EXFAT_FS=y
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
-          CONFIG_NTSYNC=y
 
-          # 7. SEGURANCA
+          # 7. SEGURANCA E RECURSOS EXCLUSIVOS
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
+          CONFIG_NOMOUNT=y
+          CONFIG_NTSYNC=y
           EOF
 
-          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
+          printf '#!/bin/sh
+echo "-Zeus-Kernel"
+' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
@@ -225,7 +223,7 @@ jobs:
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
-          SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          OUT_DIR=/mnt/out SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -233,10 +231,10 @@ jobs:
           set -euo pipefail
           cd $GITHUB_WORKSPACE
 
-          KERNEL_IMAGE=$(find gki_kernel/out -type f -name "Image" | head -n 1)
+          KERNEL_IMAGE=$(find /mnt/out -type f -name "Image" | head -n 1)
           if [ -z "$KERNEL_IMAGE" ] || [ ! -f "$KERNEL_IMAGE" ]; then
-            echo "ERRO: Arquivo Image nao encontrado em gki_kernel/out!"
-            find gki_kernel/out -maxdepth 4
+            echo "ERRO: Arquivo Image nao encontrado em /mnt/out!"
+            find /mnt/out -maxdepth 4
             exit 1
           fi
           echo "Kernel Image encontrado em: $KERNEL_IMAGE"
@@ -274,7 +272,7 @@ jobs:
             cp ../magiskboot ./magiskboot
             chmod +x ./magiskboot
             ./magiskboot unpack boot.img
-            cp "../$KERNEL_IMAGE" kernel
+            cp "$KERNEL_IMAGE" kernel
             ./magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-SUSFS-boot.img
             cd ..
           fi
