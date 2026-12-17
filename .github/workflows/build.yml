@@ -83,25 +83,22 @@ jobs:
 
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          python3 -c '
-          with open("kernel/policy/app_profile.c", "r") as f:
-              c = f.read()
-          hdrs = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
-          if "#include <linux/susfs_def.h>" not in c:
-              c = hdrs + c
-          if "susfs_is_current_ksu_domain" not in c:
-              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
-          c = c.replace("for_each_thread (p, t)", "for_each_thread (current, t)")
-          c = c.replace("for_each_thread(p, t)", "for_each_thread(current, t)")
-          with open("kernel/policy/app_profile.c", "w") as f:
-              f.write(c)
 
-          with open("kernel/hook/setuid_hook.c", "r") as f:
-              s = f.read()
-          if "#include <linux/susfs_def.h>" not in s:
-              s = "#include <linux/susfs_def.h>\n" + s
-          with open("kernel/hook/setuid_hook.c", "w") as f:
-              f.write(s)
+          python3 -c '
+          import re
+
+          for path in ["kernel/policy/app_profile.c", "kernel/hook/setuid_hook.c"]:
+              with open(path, "r") as f:
+                  txt = f.read()
+              headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+              if "susfs_def.h" not in txt:
+                  txt = headers + txt
+              if path.endswith("app_profile.c"):
+                  if "susfs_is_current_ksu_domain" not in txt:
+                      txt = txt.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache")
+                  txt = re.sub(r"(\bfor_each_thread\s*\()", r"struct task_struct *p = current, *t;\n\t\1", txt, count=1)
+              with open(path, "w") as f:
+                  f.write(txt)
           '
           rm -f kernel/policy/app_profile.c.rej kernel/hook/setuid_hook.c.rej
 
