@@ -84,7 +84,7 @@ jobs:
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
           python3 - << 'PYEOF'
-          import os, glob
+          import os, glob, re
 
           if os.path.exists("kernel/policy/app_profile.c"):
               with open("kernel/policy/app_profile.c", "r") as f:
@@ -93,6 +93,7 @@ jobs:
                   s = '#include <linux/susfs_def.h>\n' + s
               if "susfs_is_current_ksu_domain" not in s and "ksu_seccomp_allow_cache" in s:
                   s = s.replace("void ksu_seccomp_allow_cache", "#ifdef CONFIG_KSU_SUSFS\nextern bool susfs_is_current_ksu_domain(void);\n#endif\nvoid ksu_seccomp_allow_cache", 1)
+              s = re.sub(r'\bp->(real_cred|cred|pid|tgid|comm)\b', r'current->\1', s)
               with open("kernel/policy/app_profile.c", "w") as f:
                   f.write(s)
 
