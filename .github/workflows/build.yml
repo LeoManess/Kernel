@@ -16,7 +16,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Free Disk Space and Setup Swap 20GB
+      - name: Free Disk Space and Setup Swap 24GB
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo swapoff -a || true
@@ -122,7 +122,7 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash -s master
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: NoMount patch deixou rejeicao em $REJ"
+            echo "ERRO CRITICO: NoMount deixou rejeicao em $REJ"
             exit 1
           fi
           echo "NoMount Built-in injetado com sucesso!"
@@ -131,7 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          for p in             "0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch"             "ntsync_base.patch"             "ntsync_compat_android13-5.15.patch"             "unicode_bypass_fix_6.1-.patch"; do
+          for p in 0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch ntsync_base.patch ntsync_compat_android13-5.15.patch unicode_bypass_fix_6.1-.patch; do
             if [ ! -f "$GITHUB_WORKSPACE/$p" ]; then
               echo "ERRO: Arquivo $p nao encontrado na raiz do repositorio!"
               exit 1
@@ -205,17 +205,16 @@ jobs:
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
 
-          # 7. SEGURANCA E EXTRAS (BBG + NOMOUNT + NTSYNC)
+          # 7. SEGURANCA
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
           CONFIG_NOMOUNT=y
           CONFIG_NTSYNC=y
           EOF
 
-          cat << 'EOF' > scripts/setlocalversion
-          #!/bin/sh
-          echo "-Zeus-Kernel"
-          EOF
+          printf '#!/bin/sh
+echo "-Zeus-Kernel"
+' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
@@ -225,6 +224,7 @@ jobs:
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
+          sudo mkdir -p /mnt/out && sudo chown -R $USER:$USER /mnt/out
           OUT_DIR=/mnt/out SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
@@ -323,7 +323,7 @@ jobs:
             • 🚀 **Full LTO (Clang/LLVM)** for maximum smoothness and responsiveness
             • 🔋 **Battery & Efficiency:** HZ 250, Schedutil with Energy Model (EAS), UCLAMP, and zero debug overhead
             • 🧠 **Memory & Heavy Gaming:** M-GLRU, ZRAM with default LZ4 (low latency), and proactive memory compaction
-            • 🌐 **Network & Stable Ping:** TCP BBRv3 + CAKE / `fq_codel` + native WireGuard
+            • 🌐 **Network & Stable Ping:** TCP BBR + CAKE / `fq_codel` + native WireGuard
             • 💾 **Storage & OTG:** IO_URING, F2FS compression, FUSE-BPF, and native exFAT / NTFS3 / CIFS support
 
             📦 **Installation:**
