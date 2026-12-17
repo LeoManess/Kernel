@@ -20,12 +20,8 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo swapoff -a || true
-          sudo rm -f /swapfile /mnt/swapfile
-          sudo fallocate -l 12G /mnt/swapfile
-          sudo chmod 600 /mnt/swapfile
-          sudo mkswap /mnt/swapfile
-          sudo swapon /mnt/swapfile
-          sudo fallocate -l 8G /swapfile
+          sudo rm -f /swapfile
+          sudo fallocate -l 24G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
@@ -86,11 +82,7 @@ jobs:
           patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
 
           cd KernelSU
-          patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          rm -f kernel/policy/app_profile.c.rej
-          if ! grep -q 'susfs_def.h' kernel/policy/app_profile.c; then
-            sed -i '1i #include <linux/susfs_def.h>' kernel/policy/app_profile.c
-          fi
+          patch -p1 --forward < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
           REJ=$(find . -name '*.rej' -print -quit)
@@ -122,22 +114,6 @@ jobs:
           cd $GITHUB_WORKSPACE/gki_kernel/common
           curl -LSs "https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh" | bash -s
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
-
-      - name: Inject NoMount, BBRv3, NTSync and Unicode Fix
-        run: |
-          set -euo pipefail
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          curl -fsSL "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash -s master
-          patch -p1 --forward < "$GITHUB_WORKSPACE/0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch"
-          patch -p1 --forward < "$GITHUB_WORKSPACE/ntsync_base.patch"
-          patch -p1 --forward < "$GITHUB_WORKSPACE/ntsync_compat_android13-5.15.patch"
-          patch -p1 --forward < "$GITHUB_WORKSPACE/unicode_bypass_fix_6.1-.patch"
-          sed -i '/^config NTSYNC$/,/^help$/ s/tristate/bool/' drivers/misc/Kconfig
-          REJ=$(find . -name '*.rej' -print -quit)
-          if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
-            exit 1
-          fi
 
       - name: Generate zchip_optimize.fragment
         run: |
@@ -197,11 +173,9 @@ jobs:
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
 
-          # 7. SEGURANCA E EXCLUSIVOS
+          # 7. SEGURANCA
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
-          CONFIG_NOMOUNT=y
-          CONFIG_NTSYNC=y
           EOF
 
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
@@ -211,12 +185,10 @@ jobs:
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel
-          sudo mkdir -p /mnt/out /mnt/tmp && sudo chown -R $USER:$USER /mnt/out /mnt/tmp
-          export TMPDIR=/mnt/tmp
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
-          SKIP_MRPROPER=1 SKIP_ABI=1 OUT_DIR=/mnt/out BUILD_BOOT_IMG=0 FILES="" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -224,10 +196,10 @@ jobs:
           set -euo pipefail
           cd $GITHUB_WORKSPACE
 
-          KERNEL_IMAGE=$(find /mnt/out -type f -name "Image" | head -n 1)
+          KERNEL_IMAGE=$(find gki_kernel/out -type f -name "Image" | head -n 1)
           if [ -z "$KERNEL_IMAGE" ] || [ ! -f "$KERNEL_IMAGE" ]; then
-            echo "ERRO: Arquivo Image nao encontrado em /mnt/out!"
-            find /mnt/out -maxdepth 4
+            echo "ERRO: Arquivo Image nao encontrado em gki_kernel/out!"
+            find gki_kernel/out -maxdepth 4
             exit 1
           fi
           echo "Kernel Image encontrado em: $KERNEL_IMAGE"
@@ -265,7 +237,7 @@ jobs:
             cp ../magiskboot ./magiskboot
             chmod +x ./magiskboot
             ./magiskboot unpack boot.img
-            cp "$KERNEL_IMAGE" kernel
+            cp "../$KERNEL_IMAGE" kernel
             ./magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-SUSFS-boot.img
             cd ..
           fi
