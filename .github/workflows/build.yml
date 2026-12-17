@@ -122,27 +122,26 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash -s master
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: NoMount deixou rejeicao em $REJ"
+            echo "ERRO CRITICO: NoMount patch deixou rejeicao em $REJ"
             exit 1
           fi
           echo "NoMount Built-in injetado com sucesso!"
 
-      - name: Apply Local BBRv3, NTSync and Unicode Fix Patches
+      - name: Apply Local BBRv3, NTSync and Unicode Bypass Fix
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          for p in 0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch ntsync_base.patch ntsync_compat_android13-5.15.patch unicode_bypass_fix_6.1-.patch; do
-            if [ ! -f "$GITHUB_WORKSPACE/$p" ]; then
-              echo "ERRO: Arquivo $p nao encontrado na raiz do repositorio!"
+          for P in "0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch" "ntsync_base.patch" "ntsync_compat_android13-5.15.patch" "unicode_bypass_fix_6.1-.patch"; do
+            if [ ! -f "$GITHUB_WORKSPACE/$P" ]; then
+              echo "ERRO: Arquivo $P nao encontrado na raiz do repositorio!"
               exit 1
             fi
-            echo "Aplicando patch local: $p"
-            patch -p1 --forward < "$GITHUB_WORKSPACE/$p"
+            patch -p1 --forward < "$GITHUB_WORKSPACE/$P"
           done
           sed -i '/^config NTSYNC$/,/^help$/ s/tristate/bool/' drivers/misc/Kconfig
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
+            echo "ERRO CRITICO: Patch local deixou rejeicao em $REJ"
             exit 1
           fi
           echo "Patches BBRv3, NTSync e Unicode Fix aplicados com sucesso!"
@@ -205,7 +204,7 @@ jobs:
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
 
-          # 7. SEGURANCA E RECURSOS EXCLUSIVOS
+          # 7. SEGURANCA E EXTRAS
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
           CONFIG_NOMOUNT=y
@@ -223,7 +222,7 @@ jobs:
           export CCACHE_MAXSIZE=5G
           sudo mkdir -p /mnt/out && sudo chown -R $USER:$USER /mnt/out
           ccache -z
-          OUT_DIR=/mnt/out SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_KERNEL=1 OUT_DIR=/mnt/out BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
