@@ -84,22 +84,52 @@ jobs:
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
 
-          python3 -c '
-          import re
+          python3 - << 'PYEOF'
+          import os, re
 
-          for path in ["kernel/policy/app_profile.c", "kernel/hook/setuid_hook.c"]:
-              with open(path, "r") as f:
+          # 1. Adapta kernel/policy/app_profile.c para KernelSU v3.3.2
+          app_profile = "kernel/policy/app_profile.c"
+          if os.path.exists(app_profile):
+              with open(app_profile, "r") as f:
                   txt = f.read()
-              headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
-              if "susfs_def.h" not in txt:
-                  txt = headers + txt
-              if path.endswith("app_profile.c"):
-                  if "susfs_is_current_ksu_domain" not in txt:
-                      txt = txt.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache")
-                  txt = re.sub(r"(\bfor_each_thread\s*\()", r"struct task_struct *p = current, *t;\n\t\1", txt, count=1)
-              with open(path, "w") as f:
+              headers = '#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n'
+              if '#include "hook/tp_marker.h"' not in txt and os.path.exists("kernel/hook/tp_marker.h"):
+                  headers += '#include "hook/tp_marker.h"\n'
+              if '#include <linux/susfs_def.h>' not in txt:
+                  txt = headers + '#include <linux/susfs_def.h>\n' + txt
+              else:
+                  txt = txt.replace('#include <linux/susfs_def.h>', headers + '#include <linux/susfs_def.h>', 1)
+              if 'susfs_is_current_ksu_domain' not in txt:
+                  txt = txt.replace('void ksu_seccomp_allow_cache', 'extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache', 1)
+              if 'for_each_thread' in txt:
+                  txt = re.sub(r'for_each_thread\s*\(\s*p\s*,\s*t\s*\)', 'for_each_thread (current, t)', txt)
+                  if not re.search(r'struct\s+task_struct\s*\*\s*t\b', txt):
+                      txt = txt.replace('for_each_thread (current, t)', 'struct task_struct *t;\n\tfor_each_thread (current, t)', 1)
+              with open(app_profile, "w") as f:
                   f.write(txt)
-          '
+
+          # 2. Adapta kernel/hook/setuid_hook.c para KernelSU v3.3.2
+          setuid_hook = "kernel/hook/setuid_hook.c"
+          if os.path.exists(setuid_hook):
+              with open(setuid_hook, "r") as f:
+                  txt = f.read()
+              headers = '#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n'
+              if '#include "hook/tp_marker.h"' not in txt and os.path.exists("kernel/hook/tp_marker.h"):
+                  headers += '#include "hook/tp_marker.h"\n'
+              if '#include <linux/susfs_def.h>' not in txt:
+                  txt = headers + '#include <linux/susfs_def.h>\n' + txt
+              else:
+                  txt = txt.replace('#include <linux/susfs_def.h>', headers + '#include <linux/susfs_def.h>', 1)
+              with open(setuid_hook, "w") as f:
+                  f.write(txt)
+          PYEOF
+
+          # Remove chamada tracepoint caso tp_marker.o nao seja compilado (KSU v3.3.2 GKI)
+          if ! grep -q "tp_marker.o" kernel/Kbuild 2>/dev/null; then
+            sed -i '/ksu_set_task_tracepoint_flag/d' kernel/policy/app_profile.c 2>/dev/null || true
+            sed -i '/ksu_clear_task_tracepoint_flag/d' kernel/policy/app_profile.c 2>/dev/null || true
+          fi
+
           rm -f kernel/policy/app_profile.c.rej kernel/hook/setuid_hook.c.rej
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
