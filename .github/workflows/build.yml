@@ -16,7 +16,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Free Disk Space and Setup Swap 24GB
+      - name: Free Disk Space and Setup Swap 20GB
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo swapoff -a || true
@@ -127,20 +127,25 @@ jobs:
           fi
           echo "NoMount Built-in injetado com sucesso!"
 
-      - name: Apply Local TCP BBRv3, NTSync & Unicode Fix Patches
+      - name: Apply Local BBRv3, NTSync and Unicode Bypass Fix
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          for p in 0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch ntsync_base.patch ntsync_compat_android13-5.15.patch unicode_bypass_fix_6.1-.patch; do
-            if [ ! -f "$GITHUB_WORKSPACE/$p" ]; then
+          for p in \
+            "$GITHUB_WORKSPACE/0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch" \
+            "$GITHUB_WORKSPACE/ntsync_base.patch" \
+            "$GITHUB_WORKSPACE/ntsync_compat_android13-5.15.patch" \
+            "$GITHUB_WORKSPACE/unicode_bypass_fix_6.1-.patch"; do
+            if [ ! -f "$p" ]; then
               echo "ERRO: Arquivo $p nao encontrado na raiz do repositorio!"
               exit 1
             fi
-            patch -p1 --forward < "$GITHUB_WORKSPACE/$p"
+            patch -p1 --forward < "$p"
           done
+          sed -i '/^config NTSYNC$/,/^help$/ s/tristate/bool/' drivers/misc/Kconfig
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
+            echo "ERRO CRITICO: Patch local deixou rejeicao em $REJ"
             exit 1
           fi
           echo "Patches BBRv3, NTSync e Unicode Fix aplicados com sucesso!"
@@ -149,7 +154,7 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
           cat << 'EOF' > arch/arm64/configs/zchip_optimize.fragment
-          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS
+          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS + NOMOUNT
           CONFIG_KSU=y
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
@@ -162,6 +167,7 @@ jobs:
           CONFIG_KSU_SUSFS_SUS_MAP=y
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
+          CONFIG_NOMOUNT=y
 
           # 2. IDENTIFICACAO E FULL LTO
           CONFIG_LOCALVERSION=""
@@ -186,7 +192,7 @@ jobs:
           CONFIG_ZSMALLOC=y
           CONFIG_COMPACTION=y
 
-          # 5. REDE E ESTABILIDADE DE PING (BBR + CAKE + FQ_CODEL + WIREGUARD)
+          # 5. REDE E ESTABILIDADE DE PING (BBRv3 + CAKE + FQ_CODEL + WIREGUARD)
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_BBR=y
@@ -195,19 +201,18 @@ jobs:
           CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_WIREGUARD=y
 
-          # 6. ARMAZENAMENTO E OTG (F2FS + EXFAT + NTFS3 + CIFS)
+          # 6. ARMAZENAMENTO, OTG E NTSYNC (F2FS + EXFAT + NTFS3 + CIFS)
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_FUSE_BPF=y
           CONFIG_EXFAT_FS=y
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
+          CONFIG_NTSYNC=y
 
-          # 7. SEGURANCA E DIFERENCIAIS
+          # 7. SEGURANCA
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
-          CONFIG_NOMOUNT=y
-          CONFIG_NTSYNC=y
           EOF
 
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
