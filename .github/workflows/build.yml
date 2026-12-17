@@ -18,10 +18,10 @@ jobs:
 
       - name: Free Disk Space and Setup Swap 24GB
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo swapoff -a || true
           sudo rm -f /swapfile /mnt/swapfile
-          sudo fallocate -l 16G /mnt/swapfile
+          sudo fallocate -l 20G /mnt/swapfile
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
@@ -122,12 +122,12 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash -s master
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: NoMount patch deixou rejeicao em $REJ"
+            echo "ERRO CRITICO: NoMount deixou rejeicao em $REJ"
             exit 1
           fi
           echo "NoMount Built-in injetado com sucesso!"
 
-      - name: Apply Local TCP BBRv3, NTSync & Unicode Fix
+      - name: Apply Local TCP BBRv3, NTSync & Unicode Fix Patches
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -140,11 +140,10 @@ jobs:
           done
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: Patch local deixou rejeicao em $REJ"
+            echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
             exit 1
           fi
           echo "Patches BBRv3, NTSync e Unicode Fix aplicados com sucesso!"
-
 
       - name: Generate zchip_optimize.fragment
         run: |
@@ -204,7 +203,7 @@ jobs:
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
 
-          # 7. SEGURANCA
+          # 7. SEGURANCA E DIFERENCIAIS
           CONFIG_SECCOMP=y
           CONFIG_BBG=y
           CONFIG_NOMOUNT=y
