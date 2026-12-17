@@ -20,11 +20,13 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo swapoff -a || true
-          sudo rm -f /swapfile
-          sudo fallocate -l 22G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          sudo rm -f /swapfile /mnt/swapfile
+          sudo fallocate -l 22G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          sudo mkdir -p /mnt/out /mnt/tmp
+          sudo chown -R $USER:$USER /mnt/out /mnt/tmp
           df -h
 
       - name: Setup Build Environment and Dependencies
@@ -124,7 +126,6 @@ jobs:
                   f.write(txt)
           PYEOF
 
-          # Remove chamada tracepoint caso tp_marker.o nao seja compilado (KSU v3.3.2 GKI)
           if ! grep -q "tp_marker.o" kernel/Kbuild 2>/dev/null; then
             sed -i '/ksu_set_task_tracepoint_flag/d' kernel/policy/app_profile.c 2>/dev/null || true
             sed -i '/ksu_clear_task_tracepoint_flag/d' kernel/policy/app_profile.c 2>/dev/null || true
@@ -235,8 +236,9 @@ jobs:
           cd $GITHUB_WORKSPACE/gki_kernel
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
+          export TMPDIR=/mnt/tmp
           ccache -z
-          SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          OUT_DIR=/mnt/out SKIP_MRPROPER=1 SKIP_ABI=1 SKIP_CP_KERNEL_HDR=1 BUILD_BOOT_IMG=0 FILES="" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -244,10 +246,10 @@ jobs:
           set -euo pipefail
           cd $GITHUB_WORKSPACE
 
-          KERNEL_IMAGE=$(find gki_kernel/out -type f -name "Image" | head -n 1)
+          KERNEL_IMAGE=$(find /mnt/out -type f -name "Image" | head -n 1)
           if [ -z "$KERNEL_IMAGE" ] || [ ! -f "$KERNEL_IMAGE" ]; then
-            echo "ERRO: Arquivo Image nao encontrado em gki_kernel/out!"
-            find gki_kernel/out -maxdepth 4
+            echo "ERRO: Arquivo Image nao encontrado em /mnt/out!"
+            find /mnt/out -maxdepth 4
             exit 1
           fi
           echo "Kernel Image encontrado em: $KERNEL_IMAGE"
@@ -285,7 +287,7 @@ jobs:
             cp ../magiskboot ./magiskboot
             chmod +x ./magiskboot
             ./magiskboot unpack boot.img
-            cp "../$KERNEL_IMAGE" kernel
+            cp "$KERNEL_IMAGE" kernel
             ./magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-SUSFS-boot.img
             cd ..
           fi
