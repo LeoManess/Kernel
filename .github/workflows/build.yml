@@ -16,12 +16,12 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Free Disk Space and Setup Swap 24GB
+      - name: Free Disk Space and Setup Swap 22GB
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo swapoff -a || true
           sudo rm -f /swapfile
-          sudo fallocate -l 24G /swapfile
+          sudo fallocate -l 22G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
