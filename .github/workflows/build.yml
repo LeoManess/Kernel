@@ -18,26 +18,27 @@ jobs:
 
       - name: Free Disk Space and Setup Swap 22GB
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /opt/hostedtoolcache/CodeQL
           sudo swapoff -a || true
           sudo rm -f /swapfile /mnt/swapfile
+          sudo mkdir -p /mnt/out /mnt/tmp /mnt/ccache
+          sudo chown -R $USER:$USER /mnt/out /mnt/tmp /mnt/ccache
           sudo fallocate -l 22G /mnt/swapfile
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
-          sudo mkdir -p /mnt/out /mnt/tmp
-          sudo chown -R $USER:$USER /mnt/out /mnt/tmp
           df -h
 
       - name: Setup Build Environment and Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y git ccache automake flex lzop bison gperf build-essential zip curl zlib1g-dev g++-multilib libxml2-utils bzip2 libbz2-dev libbz2-1.0 libghc-bzlib-dev squashfs-tools pngcrush schedtool dpkg-dev liblz4-tool make optipng maven libssl-dev pwgen libswitch-perl policycoreutils minicom libxml-sax-base-perl libxml-simple-perl bc libc6-dev-i386 lib32ncurses5-dev x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev xsltproc unzip python3 python3-pip jq cpio
+          sudo apt-get clean
 
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
-          path: ~/.ccache
+          path: /mnt/ccache
           key: ${{ runner.os }}-ccache-zeus-gki-ksu-susfs-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-ccache-zeus-gki-ksu-susfs-
@@ -49,6 +50,7 @@ jobs:
           chmod a+x repo
           ./repo init --depth=1 -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15
           ./repo sync -c -j$(nproc --all) --no-tags --no-clone-bundle --optimized-fetch --prune
+          rm -rf .repo
 
       - name: Inject Latest Official Stable KernelSU
         run: |
@@ -89,7 +91,6 @@ jobs:
           python3 - << 'PYEOF'
           import os, re
 
-          # 1. Adapta kernel/policy/app_profile.c para KernelSU v3.3.2
           app_profile = "kernel/policy/app_profile.c"
           if os.path.exists(app_profile):
               with open(app_profile, "r") as f:
@@ -110,7 +111,6 @@ jobs:
               with open(app_profile, "w") as f:
                   f.write(txt)
 
-          # 2. Adapta kernel/hook/setuid_hook.c para KernelSU v3.3.2
           setuid_hook = "kernel/hook/setuid_hook.c"
           if os.path.exists(setuid_hook):
               with open(setuid_hook, "r") as f:
@@ -234,12 +234,13 @@ jobs:
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel
-          export CCACHE_DIR=~/.ccache
+          export CCACHE_DIR=/mnt/ccache
           export CCACHE_MAXSIZE=5G
           export TMPDIR=/mnt/tmp
           ccache -z
-          OUT_DIR=/mnt/out SKIP_MRPROPER=1 SKIP_ABI=1 SKIP_CP_KERNEL_HDR=1 BUILD_BOOT_IMG=0 FILES="" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          OUT_DIR=/mnt/out SKIP_CP_KERNEL_HDR=1 BUILD_BOOT_IMG=0 FILES="" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
+          rm -rf /mnt/out/common/drivers /mnt/out/common/fs /mnt/out/common/net /mnt/out/common/kernel /mnt/out/common/mm /mnt/out/common/sound /mnt/out/common/crypto /mnt/out/common/block /mnt/out/common/security /mnt/out/common/lib /mnt/tmp/*
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
         run: |
