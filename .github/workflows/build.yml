@@ -85,40 +85,38 @@ jobs:
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
           python3 -c '
-import os
+          import os, re
 
-ap_path = "kernel/policy/app_profile.c"
-if os.path.exists(ap_path):
-    with open(ap_path, "r") as f:
-        ap = f.read()
-    hdrs = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n"
-    if "susfs_def.h" not in ap:
-        ap = hdrs + "#include <linux/susfs_def.h>\n" + ap
-    elif "linux/sched.h" not in ap:
-        ap = ap.replace("#include <linux/susfs_def.h>", hdrs + "#include <linux/susfs_def.h>", 1)
-    if os.path.exists("kernel/hook/tp_marker.h") and "tp_marker.h" not in ap:
-        ap = ap.replace("#include <linux/susfs_def.h>", "#include <linux/susfs_def.h>\n#include \"hook/tp_marker.h\"", 1)
-    if "susfs_is_current_ksu_domain" not in ap and "ksu_seccomp_allow_cache" in ap:
-        ap = ap.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
-    if "for_each_thread (p, t)" in ap or "for_each_thread(p, t)" in ap:
-        ap = ap.replace("for_each_thread (p, t)", "struct task_struct *p = current, *t;\n\tfor_each_thread (p, t)")
-        ap = ap.replace("for_each_thread(p, t)", "struct task_struct *p = current, *t;\n\tfor_each_thread(p, t)")
-    with open(ap_path, "w") as f:
-        f.write(ap)
+          app_prof = "kernel/policy/app_profile.c"
+          if os.path.exists(app_prof):
+              with open(app_prof, "r") as f:
+                  c = f.read()
+              hdrs = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+              if "susfs_def.h" not in c:
+                  c = hdrs + c
+              if "susfs_is_current_ksu_domain" not in c:
+                  c = c.replace("void ksu_seccomp_allow_cache(", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache(")
+              c = re.sub(r"for_each_thread\s*\(\s*p\s*,\s*t\s*\)", "struct task_struct *p = current, *t; for_each_thread(current, t)", c)
+              if os.path.exists("kernel/hook/tp_marker.h") and "tp_marker.h" not in c:
+                  c = "#include \"hook/tp_marker.h\"\n" + c
+              if os.path.exists("kernel/Kbuild") and "tp_marker.o" not in open("kernel/Kbuild").read():
+                  c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*$\n?", "", c, flags=re.M)
+              with open(app_prof, "w") as f:
+                  f.write(c)
 
-sh_path = "kernel/hook/setuid_hook.c"
-if os.path.exists(sh_path):
-    with open(sh_path, "r") as f:
-        sh = f.read()
-    if "susfs_def.h" not in sh:
-        sh = "#include <linux/susfs_def.h>\n" + sh
-    with open(sh_path, "w") as f:
-        f.write(sh)
-'
-          if [ -f "kernel/Kbuild" ] && ! grep -q "tp_marker.o" kernel/Kbuild; then
-            sed -i '/ksu_set_task_tracepoint_flag/d; /ksu_clear_task_tracepoint_flag/d' kernel/policy/app_profile.c kernel/hook/setuid_hook.c
-          fi
-          rm -f kernel/policy/app_profile.c.rej kernel/hook/setuid_hook.c.rej
+          setuid_hk = "kernel/hook/setuid_hook.c"
+          if os.path.exists(setuid_hk):
+              with open(setuid_hk, "r") as f:
+                  c = f.read()
+              if "susfs_def.h" not in c:
+                  c = "#include <linux/susfs_def.h>\n" + c
+              if os.path.exists("kernel/Kbuild") and "tp_marker.o" not in open("kernel/Kbuild").read():
+                  c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*$\n?", "", c, flags=re.M)
+              with open(setuid_hk, "w") as f:
+                  f.write(c)
+          '
+          find . -name '*.rej' -delete
+          find . -name '*.orig' -delete
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
           REJ=$(find . -name '*.rej' -print -quit)
