@@ -286,7 +286,19 @@ jobs:
           cd AnyKernel3
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
           sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/g' anykernel.sh
-          sed -i 's|^BLOCK=.*|ACTIVE_SLOT=$(getprop ro.boot.slot_suffix); [ -z "$ACTIVE_SLOT" ] \&\& ACTIVE_SLOT=$(grep -o "androidboot.slot_suffix=[^ ]*" /proc/cmdline | cut -d= -f2); [ -z "$ACTIVE_SLOT" ] \&\& command -v bootctl >/dev/null 2>\&1 \&\& { [ "$(bootctl get-current-slot 2>/dev/null)" = "1" ] \&\& ACTIVE_SLOT="_b" || ACTIVE_SLOT="_a"; }; ui_print "Active slot detected: $ACTIVE_SLOT"; BLOCK=/dev/block/bootdevice/by-name/boot$ACTIVE_SLOT;|g' anykernel.sh
+          python3 -c '
+          import re
+          with open("anykernel.sh", "r") as f:
+              s = f.read()
+          block_code = """ACTIVE_SLOT=$(getprop ro.boot.slot_suffix)
+          [ -z "$ACTIVE_SLOT" ] && ACTIVE_SLOT=$(grep -o "androidboot.slot_suffix=[^ ]*" /proc/cmdline | cut -d= -f2)
+          [ -z "$ACTIVE_SLOT" ] && command -v bootctl >/dev/null 2>&1 && { [ "$(bootctl get-current-slot 2>/dev/null)" = "1" ] && ACTIVE_SLOT="_b" || ACTIVE_SLOT="_a"; }
+          ui_print "Active slot detected: $ACTIVE_SLOT"
+          BLOCK=/dev/block/bootdevice/by-name/boot$ACTIVE_SLOT;"""
+          s = re.sub(r"^BLOCK=.*", lambda m: block_code, s, flags=re.M)
+          with open("anykernel.sh", "w") as f:
+              f.write(s)
+          '
           sed -i 's/dump_boot;/split_boot;/g' anykernel.sh
           sed -i 's/write_boot;/flash_boot;/g' anykernel.sh
           sed -i 's/device.name1=.*/device.name1=tapas/g' anykernel.sh
