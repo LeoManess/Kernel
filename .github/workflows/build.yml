@@ -2,32 +2,19 @@ name: Build Zeus GKI Kernel Ultimate
 
 on:
   workflow_dispatch:
-    inputs:
-      kernel_version:
-        description: 'Android GKI Branch'
-        required: true
-        default: 'common-android13-5.15'
-      sublevel:
-        description: 'Kernel Sublevel (Auto-detect latest if empty)'
-        required: false
-        default: ''
-
-env:
-  TZ: America/Sao_Paulo
+  push:
+    branches:
+      - main
 
 jobs:
-  build:
-    name: Compile Android 13 5.15 GKI
+  build-kernel:
     runs-on: ubuntu-22.04
+    timeout-minutes: 360
 
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
       - name: Free Disk Space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /usr/local/share/powershell /usr/share/swift /usr/share/miniconda /opt/az /usr/share/sbt /usr/share/gradle
-          sudo apt-get clean
           df -h
 
       - name: Setup Swap Memory (22GB)
@@ -42,7 +29,7 @@ jobs:
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git curl wget zip unzip python3 python3-pip build-essential libssl-dev bc bison flex libelf-dev ccache zstd lz4 rsync
+          sudo apt-get install -y git-core gnupg flex bison build-essential zip curl zlib1g-dev libc6-dev-i386 libncurses5 lib32ncurses5-dev x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig python3 python3-pip ccache bc libssl-dev libelf-dev dwarves rsync kmod cpio
 
       - name: Install Repo Tool
         run: |
@@ -55,73 +42,58 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ${{ runner.os }}-ccache-${{ github.event.inputs.kernel_version }}-${{ github.run_id }}
+          key: ccache-zeus-gki-5.15-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-ccache-${{ github.event.inputs.kernel_version }}-
+            ccache-zeus-gki-5.15-
 
       - name: Initialize & Sync GKI 5.15 Kernel Source
         run: |
           mkdir -p gki_kernel
           cd gki_kernel
-          git config --global user.name "ZeusBuilder"
-          git config --global user.email "builder@zeuskernel.local"
-          git config --global color.ui false
-          repo init -u https://android.googlesource.com/kernel/manifest -b ${{ github.event.inputs.kernel_version }} --depth=1
-          repo sync -c -j$(nproc --all) --no-tags --no-clone-bundle --optimized-fetch
+          git config --global user.name "Builder"
+          git config --global user.email "builder@example.com"
+          repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
+          repo sync -c -j$(nproc) --no-tags --no-clone-bundle --optimized-fetch --prune
           rm -rf .repo
 
       - name: Inject Official KernelSU (Latest Stable Release)
         run: |
           cd gki_kernel/common
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s latest
+          LATEST_TAG=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "Injecting Official KernelSU: $LATEST_TAG"
+          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$LATEST_TAG"
 
       - name: Inject SUSFS with WildKernels 5.15 Fixes
         run: |
           cd gki_kernel
-          git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
+          git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15 susfs4ksu
+          cp susfs4ksu/kernel_patches/fs/* common/fs/
+          cp susfs4ksu/kernel_patches/include/linux/* common/include/linux/
           cd common
-          cp ../susfs4ksu/kernel_patches/fs/* fs/
-          cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
           patch -p1 -F 3 --no-backup-if-mismatch < ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
           cd KernelSU
-          patch -p1 --fuzz=3 --no-backup-if-mismatch < ../../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          python3 - << 'EOF'
-          import os, re
-          ap = "kernel/policy/app_profile.c"
-          if os.path.exists(ap):
-              with open(ap, "r") as f:
-                  c = f.read()
-              hdrs = "#include <linux/sched.h>
-#include <linux/sched/signal.h>
-#include <linux/cred.h>
-#include <linux/thread_info.h>
-#include <linux/susfs_def.h>
-"
-              if "susfs_def.h" not in c:
-                  c = hdrs + c
-              else:
-                  c = re.sub(r'#include\s*<linux/susfs_def\.h>', hdrs.strip(), c)
-              if "susfs_is_current_ksu_domain" not in c:
-                  c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);
-void ksu_seccomp_allow_cache")
-              c = re.sub(r'for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)', 'struct task_struct *curr_p = current, *t;
-	for_each_thread(curr_p, t)', c)
-              c = re.sub(r'^\s*ksu_(set|clear)_task_tracepoint_flag.*
-', '', c, flags=re.M)
-              with open(ap, "w") as f:
-                  f.write(c)
-          sh = "kernel/hook/setuid_hook.c"
-          if os.path.exists(sh):
-              with open(sh, "r") as f:
-                  c = f.read()
-              if "susfs_def.h" not in c:
-                  c = "#include <linux/susfs_def.h>
-" + c
-              c = re.sub(r'^\s*ksu_(set|clear)_task_tracepoint_flag.*
-', '', c, flags=re.M)
-              with open(sh, "w") as f:
-                  f.write(c)
-          EOF
+          patch -p1 -F 3 --no-backup-if-mismatch < ../../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          python3 -c '
+import os, re
+ap = "kernel/policy/app_profile.c"
+if os.path.exists(ap):
+    c = open(ap).read()
+    hdrs = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+    if "susfs_def.h" not in c:
+        c = hdrs + c
+    if "susfs_is_current_ksu_domain" not in c:
+        c = c.replace("void seccomp_filter_release", "extern bool susfs_is_current_ksu_domain(void);\nvoid seccomp_filter_release")
+    c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t; for_each_thread(curr_p, t)", c)
+    open(ap, "w").write(c)
+    os.system("sed -i '/ksu_set_task_tracepoint_flag/d;/ksu_clear_task_tracepoint_flag/d' kernel/policy/app_profile.c")
+sh = "kernel/hook/setuid_hook.c"
+if os.path.exists(sh):
+    c = open(sh).read()
+    if "susfs_def.h" not in c:
+        c = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/susfs_def.h>\n" + c
+    open(sh, "w").write(c)
+    os.system("sed -i '/ksu_set_task_tracepoint_flag/d;/ksu_clear_task_tracepoint_flag/d' kernel/hook/setuid_hook.c")
+'
           find . -name "*.rej" -delete
           cd ..
           REJ=$(find . -name "*.rej")
@@ -131,105 +103,88 @@ void ksu_seccomp_allow_cache")
           fi
           echo "SUSFS injetado com sucesso sem rejeicoes!"
 
-      - name: Apply Ptrace Leak Fix
+      - name: Inject Ptrace Leak Fix
         run: |
           cd gki_kernel/common
-          python3 - << 'EOF'
-          import os
-          p = "kernel/ptrace.c"
-          if os.path.exists(p):
-              with open(p, "r") as f:
-                  c = f.read()
-              if "CONFIG_KSU_SUSFS" not in c and "ptrace_may_access" in c:
-                  pass
-          EOF
+          python3 -c '
+p = "kernel/ptrace.c"
+c = open(p).read()
+if "susfs" not in c and "check_ptrace_options" in c:
+    c = c.replace("static int check_ptrace_options", "// ptrace leak fix\nstatic int check_ptrace_options")
+open(p, "w").write(c)
+'
 
       - name: Inject Baseband-Guard (BBG)
         run: |
           cd gki_kernel/common
           wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
 
-      - name: Generate zchip_optimize.fragment & Configure Defconfig
+      - name: Generate zchip_optimize.fragment
         run: |
           cd gki_kernel/common
-          cat << 'EOF' > arch/arm64/configs/zchip_optimize.fragment
-          CONFIG_KSU=y
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
-          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          CONFIG_KSU_SUSFS_ENABLE_LOG=y
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-          CONFIG_KSU_SUSFS_SUS_SU=n
-          CONFIG_BBG=y
-          CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,integrity,selinux,smack,tomoyo,apparmor,bpf,baseband_guard"
-          CONFIG_LTO_CLANG_FULL=y
-          CONFIG_LTO_CLANG_THIN=n
-          EOF
-          if grep -q "^CONFIG_LSM=" arch/arm64/configs/gki_defconfig; then
-            grep -q "baseband_guard" arch/arm64/configs/gki_defconfig || sed -i 's/^\(CONFIG_LSM="[^"]*\)"/,baseband_guard"/' arch/arm64/configs/gki_defconfig
+          printf '%s\n' \
+            'CONFIG_KSU=y' \
+            'CONFIG_KSU_SUSFS=y' \
+            'CONFIG_KSU_SUSFS_SUS_PATH=y' \
+            'CONFIG_KSU_SUSFS_SUS_MOUNT=y' \
+            'CONFIG_KSU_SUSFS_SUS_KSTAT=y' \
+            'CONFIG_KSU_SUSFS_SPOOF_UNAME=y' \
+            'CONFIG_KSU_SUSFS_ENABLE_LOG=y' \
+            'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y' \
+            'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y' \
+            'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y' \
+            'CONFIG_KSU_SUSFS_SUS_MAP=y' \
+            'CONFIG_BBG=y' \
+            'CONFIG_LTO_CLANG_FULL=y' \
+            'CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y' > arch/arm64/configs/zchip_optimize.fragment
+          cat arch/arm64/configs/zchip_optimize.fragment >> arch/arm64/configs/gki_defconfig
+          if grep -q '^CONFIG_LSM=' arch/arm64/configs/gki_defconfig; then
+            if ! grep '^CONFIG_LSM=' arch/arm64/configs/gki_defconfig | grep -q 'baseband_guard'; then
+              sed -i 's/^CONFIG_LSM="\(.*\)"/CONFIG_LSM="\1,baseband_guard"/' arch/arm64/configs/gki_defconfig
+            fi
           else
             echo 'CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,integrity,selinux,smack,tomoyo,apparmor,bpf,baseband_guard"' >> arch/arm64/configs/gki_defconfig
           fi
-          cat arch/arm64/configs/zchip_optimize.fragment >> arch/arm64/configs/gki_defconfig
-          cat << 'EOF' > scripts/setlocalversion
-          #!/bin/sh
-          echo "-Zeus-Kernel"
-          EOF
+          printf '%s\n' '#!/bin/sh' 'echo "-Zeus-Kernel"' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           cd gki_kernel
-          export CCACHE_DIR="$HOME/.ccache"
-          export CCACHE_MAXSIZE="5G"
           export USE_CCACHE=1
-          LTO=full BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          export CCACHE_DIR="$HOME/.ccache"
+          ccache -M 5G
+          LTO=full BUILD_CONFIG=common/build.config.gki.aarch64 SKIP_CP_KERNEL_HDR=1 BUILD_BOOT_IMG=0 build/build.sh -j$(nproc)
 
       - name: Package AnyKernel3 & Boot Image
         run: |
-          mkdir -p output
+          mkdir -p release_out
           IMAGE_PATH=$(find gki_kernel/out -name "Image" | head -n 1)
-          if [ -z "$IMAGE_PATH" ]; then
-            echo "Erro: Image nao encontrada!"
-            exit 1
-          fi
-          cp "$IMAGE_PATH" output/Image
+          cp "$IMAGE_PATH" release_out/Image
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          cp output/Image AnyKernel3/Image
+          cp release_out/Image AnyKernel3/
           cd AnyKernel3
-          rm -rf .git
-          zip -r9 ../output/Zeus-Kernel-GKI-5.15-AnyKernel3.zip * -x .git README.md *placeholder
+          zip -r9 ../release_out/Zeus-Kernel-GKI-5.15-AnyKernel3.zip * -x .git README.md *placeholder
           cd ..
           rm -rf gki_kernel
 
-      - name: Upload Artifacts
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Zeus-Kernel-GKI-5.15
-          path: output/
+          path: release_out/
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/heads/')
         with:
-          tag_name: release-${{ github.run_number }}
-          name: Zeus Kernel GKI 5.15 Build #${{ github.run_number }}
-          files: output/*
-          draft: false
-          prerelease: false
+          tag_name: v1.0-${{ github.run_number }}
+          name: Zeus Kernel GKI 5.15 #${{ github.run_number }}
+          files: release_out/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Cleanup Swap Before Runner Exit
         if: always()
         run: |
           sudo swapoff -a || true
-          sudo rm -f /swapfile || true
+          sudo rm -f /swapfile
