@@ -94,7 +94,7 @@ jobs:
           if "susfs_is_current_ksu_domain" not in c:
               c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
           c = re.sub(r"\bp->", "current->", c)
-          c = re.sub(r"for_each_thread\s*\(\s*current\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
+          c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
           c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
           with open("kernel/policy/app_profile.c", "w") as f:
               f.write(c)
