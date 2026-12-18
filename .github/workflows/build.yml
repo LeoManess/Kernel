@@ -217,7 +217,9 @@ jobs:
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
-          SKIP_MRPROPER=1 SKIP_ABI=1 SKIP_CP_KERNEL_HDR=1 BUILD_BOOT_IMG=0 FILES="arch/arm64/boot/Image" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          sed -i 's/^FILES="/#FILES="/g' common/build.config.common common/build.config.gki* || true
+          echo 'FILES="arch/arm64/boot/Image"' >> common/build.config.gki.aarch64
+          SKIP_MRPROPER=1 SKIP_ABI=1 SKIP_CP_KERNEL_HDR=1 BUILD_BOOT_IMG=0 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -334,4 +336,4 @@ jobs:
         if: always()
         run: |
           sudo swapoff -a || true
-          sudo rm -f /swapfile || true
+          sudo rm -f /swapfile
