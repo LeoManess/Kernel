@@ -18,7 +18,7 @@ jobs:
 
       - name: Free Disk Space and Setup Swap 22GB
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo swapoff -a || true
           sudo rm -f /swapfile /mnt/swapfile
           sudo mkdir -p /mnt/out /mnt/tmp /mnt/ccache
@@ -33,7 +33,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git ccache automake flex lzop bison gperf build-essential zip curl zlib1g-dev g++-multilib libxml2-utils bzip2 libbz2-dev libbz2-1.0 libghc-bzlib-dev squashfs-tools pngcrush schedtool dpkg-dev liblz4-tool make optipng maven libssl-dev pwgen libswitch-perl policycoreutils minicom libxml-sax-base-perl libxml-simple-perl bc libc6-dev-i386 lib32ncurses5-dev x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev xsltproc unzip python3 python3-pip jq cpio
-          sudo apt-get clean
 
       - name: Setup Ccache
         uses: actions/cache@v4
@@ -76,7 +75,7 @@ jobs:
           import re
           with open("fs/susfs.c", "r") as f:
               content = f.read()
-          content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
+          content = re.sub(r"i_user_ns\s*\([^()]*\)", "&init_user_ns", content)
           with open("fs/susfs.c", "w") as f:
               f.write(content)
           print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")
@@ -91,44 +90,61 @@ jobs:
           python3 - << 'PYEOF'
           import os, re
 
+          # 1. Adapta kernel/policy/app_profile.c para KernelSU v3.3.2
           app_profile = "kernel/policy/app_profile.c"
           if os.path.exists(app_profile):
               with open(app_profile, "r") as f:
                   txt = f.read()
-              headers = '#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n'
+              headers = '#include <linux/sched.h>
+#include <linux/sched/signal.h>
+#include <linux/cred.h>
+#include <linux/thread_info.h>
+'
               if '#include "hook/tp_marker.h"' not in txt and os.path.exists("kernel/hook/tp_marker.h"):
-                  headers += '#include "hook/tp_marker.h"\n'
+                  headers += '#include "hook/tp_marker.h"
+'
               if '#include <linux/susfs_def.h>' not in txt:
-                  txt = headers + '#include <linux/susfs_def.h>\n' + txt
+                  txt = headers + '#include <linux/susfs_def.h>
+' + txt
               else:
                   txt = txt.replace('#include <linux/susfs_def.h>', headers + '#include <linux/susfs_def.h>', 1)
               if 'susfs_is_current_ksu_domain' not in txt:
-                  txt = txt.replace('void ksu_seccomp_allow_cache', 'extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache', 1)
+                  txt = txt.replace('void ksu_seccomp_allow_cache', 'extern bool susfs_is_current_ksu_domain(void);
+void ksu_seccomp_allow_cache', 1)
               if 'for_each_thread' in txt:
                   txt = re.sub(r'for_each_thread\s*\(\s*p\s*,\s*t\s*\)', 'for_each_thread (current, t)', txt)
-                  if not re.search(r'struct\s+task_struct\s*\*\s*t\b', txt):
-                      txt = txt.replace('for_each_thread (current, t)', 'struct task_struct *t;\n\tfor_each_thread (current, t)', 1)
+                  if not re.search(r'struct\s+task_struct\s*\*\s*t', txt):
+                      txt = txt.replace('for_each_thread (current, t)', 'struct task_struct *t;
+	for_each_thread (current, t)', 1)
               with open(app_profile, "w") as f:
                   f.write(txt)
 
+          # 2. Adapta kernel/hook/setuid_hook.c para KernelSU v3.3.2
           setuid_hook = "kernel/hook/setuid_hook.c"
           if os.path.exists(setuid_hook):
               with open(setuid_hook, "r") as f:
                   txt = f.read()
-              headers = '#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n'
+              headers = '#include <linux/sched.h>
+#include <linux/sched/signal.h>
+#include <linux/cred.h>
+#include <linux/thread_info.h>
+'
               if '#include "hook/tp_marker.h"' not in txt and os.path.exists("kernel/hook/tp_marker.h"):
-                  headers += '#include "hook/tp_marker.h"\n'
+                  headers += '#include "hook/tp_marker.h"
+'
               if '#include <linux/susfs_def.h>' not in txt:
-                  txt = headers + '#include <linux/susfs_def.h>\n' + txt
+                  txt = headers + '#include <linux/susfs_def.h>
+' + txt
               else:
                   txt = txt.replace('#include <linux/susfs_def.h>', headers + '#include <linux/susfs_def.h>', 1)
               with open(setuid_hook, "w") as f:
                   f.write(txt)
           PYEOF
 
+          # Remove todas as chamadas tracepoint orfas caso tp_marker.o nao seja compilado (KSU v3.3.2 GKI)
           if ! grep -q "tp_marker.o" kernel/Kbuild 2>/dev/null; then
-            sed -i '/ksu_set_task_tracepoint_flag/d' kernel/policy/app_profile.c 2>/dev/null || true
-            sed -i '/ksu_clear_task_tracepoint_flag/d' kernel/policy/app_profile.c 2>/dev/null || true
+            sed -i '/ksu_set_task_tracepoint_flag/d' kernel/policy/app_profile.c kernel/hook/setuid_hook.c 2>/dev/null || true
+            sed -i '/ksu_clear_task_tracepoint_flag/d' kernel/policy/app_profile.c kernel/hook/setuid_hook.c 2>/dev/null || true
           fi
 
           rm -f kernel/policy/app_profile.c.rej kernel/hook/setuid_hook.c.rej
@@ -227,7 +243,10 @@ jobs:
           CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
+          cat << 'EOF' > scripts/setlocalversion
+          #!/bin/sh
+          echo "-Zeus-Kernel"
+          EOF
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
@@ -240,7 +259,7 @@ jobs:
           ccache -z
           OUT_DIR=/mnt/out SKIP_CP_KERNEL_HDR=1 BUILD_BOOT_IMG=0 FILES="" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
-          rm -rf /mnt/out/common/drivers /mnt/out/common/fs /mnt/out/common/net /mnt/out/common/kernel /mnt/out/common/mm /mnt/out/common/sound /mnt/out/common/crypto /mnt/out/common/block /mnt/out/common/security /mnt/out/common/lib /mnt/tmp/*
+          rm -rf /mnt/out/common /mnt/tmp/*
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
         run: |
