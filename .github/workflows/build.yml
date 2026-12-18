@@ -159,12 +159,15 @@ void ksu_seccomp_allow_cache", 1)
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
 
+          # 1. NoMount Built-in
           curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/master/setup.sh" | bash -s
 
+          # 2. Unicode Bypass Fix
           curl -fsSL -o /tmp/unicode.patch "https://raw.githubusercontent.com/WildKernels/kernel_patches/main/next/unicode_bypass_fix_6.1-.patch"
           patch -p1 --forward --fuzz=3 < /tmp/unicode.patch || true
           find . -name '*.rej' -delete
 
+          # 3. TCP BBRv3 (5.15 backport)
           curl -fsSL -o /tmp/bbrv3.patch "https://raw.githubusercontent.com/CachyOS/kernel-patches/master/5.15/0001-bbr3.patch"
           patch -p1 --forward --fuzz=3 < /tmp/bbrv3.patch || true
           if [ -f "net/ipv4/sysctl_net_ipv4.c.rej" ]; then
@@ -184,7 +187,6 @@ void ksu_seccomp_allow_cache", 1)
           '
             rm -f net/ipv4/sysctl_net_ipv4.c.rej
           fi
-
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
             echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
@@ -363,13 +365,12 @@ echo "-Zeus-Kernel"
             ✨ **Build Highlights:**
             • 🛡️ **Official Stable KernelSU** natively integrated
             • 🥷 **SUSFS v2.4.0 Built-in (GKI)** — kernel-level hiding with symbol hiding enabled (ready for **ReSuSFS**)
-            • 📁 **NoMount Built-in (`CONFIG_NOMOUNT=y`)** — VFS path redirection without visible mounts
-            • 🔒 **Ptrace Leak Fix** & **Unicode Bypass Fix** applied
+            • 🔒 **Ptrace Leak Fix** applied for maximum protection against detections
             • 🧩 **KPM Support** via KPatch-Next Module
             • 🚀 **Full LTO (Clang/LLVM)** for maximum smoothness and responsiveness
             • 🔋 **Battery & Efficiency:** HZ 250, Schedutil with Energy Model (EAS), UCLAMP, and zero debug overhead
             • 🧠 **Memory & Heavy Gaming:** M-GLRU, ZRAM with default LZ4 (low latency), and proactive memory compaction
-            • 🌐 **Network & Stable Ping:** TCP BBRv3 + CAKE / `fq_codel` + native WireGuard
+            • 🌐 **Network & Stable Ping:** TCP BBR + CAKE / `fq_codel` + native WireGuard
             • 💾 **Storage & OTG:** IO_URING, F2FS compression, FUSE-BPF, and native exFAT / NTFS3 / CIFS support
 
             📦 **Installation:**
