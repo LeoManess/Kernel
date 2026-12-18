@@ -73,7 +73,7 @@ jobs:
           import re
           with open("fs/susfs.c", "r") as f:
               content = f.read()
-          content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
+          content = re.sub(r"i_user_ns\s*\([^()]*\)", "&init_user_ns", content)
           with open("fs/susfs.c", "w") as f:
               f.write(content)
           print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")
@@ -83,32 +83,47 @@ jobs:
           patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
 
           cd KernelSU
-          patch -p1 --forward -F 3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          python3 -c '
+          patch -p1 -F 3 --forward < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          python3 - << 'PY'
+          import re
+
           with open("kernel/policy/app_profile.c", "r") as f:
               c = f.read()
-          hdrs = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+
+          hdrs = "#include <linux/sched.h>
+#include <linux/sched/signal.h>
+#include <linux/cred.h>
+#include <linux/thread_info.h>
+"
           if "susfs_def.h" not in c:
-              c = hdrs + c
-          if "susfs_is_current_ksu_domain" not in c:
-              c = c.replace("static void ksu_seccomp_allow_cache(", "extern bool susfs_is_current_ksu_domain(void);\nstatic void ksu_seccomp_allow_cache(")
-          c = c.replace("for_each_thread (p, t)", "struct task_struct *t;\n\tfor_each_thread(current, t)")
-          c = c.replace("for_each_thread(p, t)", "struct task_struct *t;\n\tfor_each_thread(current, t)")
-          c = c.replace("struct task_struct *p = current, *t;\n\t", "struct task_struct *t;\n\t")
-          c = c.replace("for_each_thread (current, t)", "for_each_thread(current, t)")
-          c = c.replace("p->", "current->")
+              c = hdrs + "#include <linux/susfs_def.h>
+" + c
+          else:
+              c = c.replace("#include <linux/susfs_def.h>", hdrs + "#include <linux/susfs_def.h>")
+
+          c = re.sub(r"for_each_thread\s*\(\s*(?:p|current)\s*,\s*t\s*\)", "struct task_struct *susfs_cur = current; for_each_thread(susfs_cur, t)", c)
+          c = re.sub(r"p->", "current->", c)
+          c = re.sub(r"[^
+]*ksu_(?:set|clear)_task_tracepoint_flag[^
+]*
+", "", c)
+
           with open("kernel/policy/app_profile.c", "w") as f:
               f.write(c)
 
           with open("kernel/hook/setuid_hook.c", "r") as f:
               s = f.read()
           if "susfs_def.h" not in s:
-              s = hdrs + s
+              s = hdrs + "#include <linux/susfs_def.h>
+" + s
+          s = re.sub(r"[^
+]*ksu_(?:set|clear)_task_tracepoint_flag[^
+]*
+", "", s)
           with open("kernel/hook/setuid_hook.c", "w") as f:
               f.write(s)
-          '
-          sed -i '/ksu_set_task_tracepoint_flag/d; /ksu_clear_task_tracepoint_flag/d' kernel/policy/app_profile.c kernel/hook/setuid_hook.c
-          find . -name '*.rej' -delete
+          PY
+          rm -f kernel/policy/app_profile.c.rej kernel/hook/setuid_hook.c.rej
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
           REJ=$(find . -name '*.rej' -print -quit)
@@ -204,9 +219,10 @@ jobs:
           CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh
-echo "-Zeus-Kernel"
-' > scripts/setlocalversion
+          cat << 'EOF' > scripts/setlocalversion
+          #!/bin/sh
+          echo "-Zeus-Kernel"
+          EOF
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
