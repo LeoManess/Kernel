@@ -85,38 +85,30 @@ jobs:
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
           python3 -c '
-          import os, re
+          import re
+          with open("kernel/policy/app_profile.c", "r") as f:
+              c = f.read()
+          headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          if "susfs_def.h" not in c:
+              c = headers + c
+          if "susfs_is_current_ksu_domain" not in c:
+              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
+          c = re.sub(r"\bp->", "current->", c)
+          c = re.sub(r"for_each_thread\s*\(\s*current\s*,\s*t\s*\)", "struct task_struct *t;\n\tfor_each_thread(current, t)", c)
+          c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
+          with open("kernel/policy/app_profile.c", "w") as f:
+              f.write(c)
 
-          app_prof = "kernel/policy/app_profile.c"
-          if os.path.exists(app_prof):
-              with open(app_prof, "r") as f:
-                  c = f.read()
-              hdrs = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
-              if "susfs_def.h" not in c:
-                  c = hdrs + c
-              if "susfs_is_current_ksu_domain" not in c:
-                  c = c.replace("void ksu_seccomp_allow_cache(", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache(")
-              c = re.sub(r"for_each_thread\s*\(\s*p\s*,\s*t\s*\)", "struct task_struct *p = current, *t; for_each_thread(current, t)", c)
-              if os.path.exists("kernel/hook/tp_marker.h") and "tp_marker.h" not in c:
-                  c = "#include \"hook/tp_marker.h\"\n" + c
-              if os.path.exists("kernel/Kbuild") and "tp_marker.o" not in open("kernel/Kbuild").read():
-                  c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*$\n?", "", c, flags=re.M)
-              with open(app_prof, "w") as f:
-                  f.write(c)
-
-          setuid_hk = "kernel/hook/setuid_hook.c"
-          if os.path.exists(setuid_hk):
-              with open(setuid_hk, "r") as f:
-                  c = f.read()
-              if "susfs_def.h" not in c:
-                  c = "#include <linux/susfs_def.h>\n" + c
-              if os.path.exists("kernel/Kbuild") and "tp_marker.o" not in open("kernel/Kbuild").read():
-                  c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*$\n?", "", c, flags=re.M)
-              with open(setuid_hk, "w") as f:
-                  f.write(c)
+          with open("kernel/hook/setuid_hook.c", "r") as f:
+              s = f.read()
+          s_headers = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          if "susfs_def.h" not in s:
+              s = s_headers + s
+          s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", s, flags=re.M)
+          with open("kernel/hook/setuid_hook.c", "w") as f:
+              f.write(s)
           '
           find . -name '*.rej' -delete
-          find . -name '*.orig' -delete
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
           REJ=$(find . -name '*.rej' -print -quit)
