@@ -73,7 +73,7 @@ jobs:
           import re
           with open("fs/susfs.c", "r") as f:
               content = f.read()
-          content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
+          content = re.sub(r"i_user_ns\s*\([^()]*\)", "&init_user_ns", content)
           with open("fs/susfs.c", "w") as f:
               f.write(content)
           print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")
@@ -88,23 +88,36 @@ jobs:
           import re
           with open("kernel/policy/app_profile.c", "r") as f:
               c = f.read()
-          headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          headers = "#include <linux/sched.h>
+#include <linux/sched/signal.h>
+#include <linux/cred.h>
+#include <linux/thread_info.h>
+#include <linux/susfs_def.h>
+"
           if "susfs_def.h" not in c:
               c = headers + c
           if "susfs_is_current_ksu_domain" not in c:
-              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
-          c = re.sub(r"\bp->", "current->", c)
-          c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
-          c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
+              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);
+void ksu_seccomp_allow_cache", 1)
+          c = re.sub(r"p->", "current->", c)
+          c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;
+	for_each_thread(curr_p, t)", c)
+          c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*
+", "", c, flags=re.M)
           with open("kernel/policy/app_profile.c", "w") as f:
               f.write(c)
 
           with open("kernel/hook/setuid_hook.c", "r") as f:
               s = f.read()
-          s_headers = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          s_headers = "#include <linux/sched.h>
+#include <linux/cred.h>
+#include <linux/thread_info.h>
+#include <linux/susfs_def.h>
+"
           if "susfs_def.h" not in s:
               s = s_headers + s
-          s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", s, flags=re.M)
+          s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*
+", "", s, flags=re.M)
           with open("kernel/hook/setuid_hook.c", "w") as f:
               f.write(s)
           '
@@ -125,12 +138,20 @@ jobs:
 
           curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash -s
 
-          curl -fsSL -o /tmp/unicode.patch "https://raw.githubusercontent.com/WildKernels/kernel_patches/main/next/unicode_bypass_fix_6.1-.patch"
-          patch -p1 --forward --fuzz=3 < /tmp/unicode.patch || true
+          UNICODE_PATCH=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -name "unicode_bypass_fix*.patch" | head -n 1)
+          if [ -z "$UNICODE_PATCH" ]; then
+            echo "ERRO: Patch unicode_bypass_fix nao encontrado na raiz do repositorio!"
+            exit 1
+          fi
+          patch -p1 --forward --fuzz=3 < "$UNICODE_PATCH" || true
           find . -name '*.rej' -delete
 
-          curl -fsSL -o /tmp/bbrv3.patch "https://raw.githubusercontent.com/CachyOS/kernel-patches/master/5.15/0001-bbr3.patch"
-          patch -p1 --forward --fuzz=3 < /tmp/bbrv3.patch || true
+          BBR3_PATCH=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -name "0001-net-tcp-backport*.patch" | head -n 1)
+          if [ -z "$BBR3_PATCH" ]; then
+            echo "ERRO: Patch 0001-net-tcp-backport nao encontrado na raiz do repositorio!"
+            exit 1
+          fi
+          patch -p1 --forward --fuzz=3 < "$BBR3_PATCH" || true
           if [ -f "net/ipv4/sysctl_net_ipv4.c.rej" ]; then
             python3 -c '
           with open("net/ipv4/sysctl_net_ipv4.c.rej") as f:
@@ -140,7 +161,9 @@ jobs:
               src = f.read()
           target = "static struct ctl_table ipv4_table[] = {"
           if target in src and added:
-              src = src.replace(target, target + "\n" + "\n".join(added), 1)
+              src = src.replace(target, target + "
+" + "
+".join(added), 1)
               with open("net/ipv4/sysctl_net_ipv4.c", "w") as f:
                   f.write(src)
           '
@@ -240,7 +263,9 @@ jobs:
           CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
+          printf '#!/bin/sh
+echo "-Zeus-Kernel"
+' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
