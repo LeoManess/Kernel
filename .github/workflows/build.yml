@@ -204,9 +204,10 @@ jobs:
           CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh
-echo "-Zeus-Kernel"
-' > scripts/setlocalversion
+          cat << 'EOF' > scripts/setlocalversion
+          #!/bin/sh
+          echo "-Zeus-Kernel"
+          EOF
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
@@ -216,7 +217,7 @@ echo "-Zeus-Kernel"
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
-          SKIP_MRPROPER=1 SKIP_ABI=1 SKIP_CP_KERNEL_HDR=1 BUILD_BOOT_IMG=0 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          SKIP_MRPROPER=1 SKIP_ABI=1 SKIP_CP_KERNEL_HDR=1 BUILD_BOOT_IMG=0 FILES="arch/arm64/boot/Image" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -333,4 +334,4 @@ echo "-Zeus-Kernel"
         if: always()
         run: |
           sudo swapoff -a || true
-          sudo rm -f /swapfile
+          sudo rm -f /swapfile || true
