@@ -283,6 +283,12 @@ jobs:
 
           rm -rf gki_kernel
 
+      - name: Cleanup Swap and Disk Before Runner Exit
+        if: always()
+        run: |
+          sudo swapoff -a || true
+          sudo rm -rf /swapfile $GITHUB_WORKSPACE/gki_kernel || true
+
       - name: Upload Artifacts (Backup)
         uses: actions/upload-artifact@v4
         with:
