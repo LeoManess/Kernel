@@ -214,7 +214,7 @@ jobs:
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
-          SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -283,12 +283,6 @@ jobs:
 
           rm -rf gki_kernel
 
-      - name: Cleanup Swap and Disk Before Runner Exit
-        if: always()
-        run: |
-          sudo swapoff -a || true
-          sudo rm -rf /swapfile $GITHUB_WORKSPACE/gki_kernel || true
-
       - name: Upload Artifacts (Backup)
         uses: actions/upload-artifact@v4
         with:
@@ -332,3 +326,9 @@ jobs:
             Zeus-Kernel-Official-KSU-SUSFS-boot.img
             KernelSU-*.apk
             ReSuSFS-latest.zip
+
+      - name: Cleanup Swap Before Runner Exit
+        if: always()
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /swapfile
