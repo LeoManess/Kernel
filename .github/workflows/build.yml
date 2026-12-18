@@ -141,11 +141,43 @@ jobs:
           curl -LSs "https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh" | bash -s
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
 
+      - name: Inject NoMount Built-in, TCP BBRv3 & Unicode Bypass Fix
+        run: |
+          set -euo pipefail
+          cd $GITHUB_WORKSPACE/gki_kernel/common
+
+          # 1. NoMount Built-in
+          curl -fsSL "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash -s
+          REJ=$(find . -name '*.rej' -print -quit)
+          if [ -n "$REJ" ]; then
+            echo "ERRO CRITICO: NoMount deixou rejeicao em $REJ"
+            exit 1
+          fi
+
+          # 2. Unicode Bypass Fix (5.15)
+          curl -fsSL -o "$GITHUB_WORKSPACE/unicode_bypass_fix.patch" "https://raw.githubusercontent.com/WildKernels/kernel_patches/main/common/unicode_bypass_fix_6.1-.patch"
+          patch -p1 --forward < "$GITHUB_WORKSPACE/unicode_bypass_fix.patch"
+          REJ=$(find . -name '*.rej' -print -quit)
+          if [ -n "$REJ" ]; then
+            echo "ERRO CRITICO: Unicode Bypass Fix deixou rejeicao em $REJ"
+            exit 1
+          fi
+
+          # 3. TCP BBRv3 Backport (android13-5.15)
+          curl -fsSL -o "$GITHUB_WORKSPACE/bbrv3.patch" "https://raw.githubusercontent.com/ahmad24shargh/kernel_patches/main/0001-net-tcp-backport-BBRv3-to-android13-5.15.patch"
+          patch -p1 --forward < "$GITHUB_WORKSPACE/bbrv3.patch"
+          REJ=$(find . -name '*.rej' -print -quit)
+          if [ -n "$REJ" ]; then
+            echo "ERRO CRITICO: BBRv3 deixou rejeicao em $REJ"
+            exit 1
+          fi
+          echo "NoMount, Unicode Bypass Fix e TCP BBRv3 aplicados com sucesso!"
+
       - name: Generate zchip_optimize.fragment
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
           cat << 'EOF' > arch/arm64/configs/zchip_optimize.fragment
-          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS
+          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS + NOMOUNT
           CONFIG_KSU=y
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
@@ -158,6 +190,7 @@ jobs:
           CONFIG_KSU_SUSFS_SUS_MAP=y
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
+          CONFIG_NOMOUNT=y
 
           # 2. IDENTIFICACAO E FULL LTO
           CONFIG_LOCALVERSION=""
@@ -182,7 +215,7 @@ jobs:
           CONFIG_ZSMALLOC=y
           CONFIG_COMPACTION=y
 
-          # 5. REDE E ESTABILIDADE DE PING (BBR + CAKE + FQ_CODEL + WIREGUARD)
+          # 5. REDE E ESTABILIDADE DE PING (BBRv3 + CAKE + FQ_CODEL + WIREGUARD)
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_BBR=y
