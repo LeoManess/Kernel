@@ -118,35 +118,12 @@ jobs:
           fi
           echo "SUSFS injetado com sucesso sem rejeicoes!"
 
-      - name: Apply GKI 5.15 Ptrace Leak Fix (Local)
-        run: |
-          set -euo pipefail
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          if [ ! -f "$GITHUB_WORKSPACE/gki_ptrace.patch" ]; then
-            echo "ERRO: Arquivo gki_ptrace.patch nao encontrado na raiz do repositorio!"
-            exit 1
-          fi
-          patch -p1 --forward < "$GITHUB_WORKSPACE/gki_ptrace.patch"
-          REJ=$(find . -name '*.rej' -print -quit)
-          if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: Ptrace patch deixou rejeicao em $REJ"
-            exit 1
-          fi
-          echo "Ptrace Leak Fix aplicado com sucesso!"
-
-      - name: Inject Baseband-Guard (BBG) Security LSM
-        run: |
-          set -euo pipefail
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          curl -LSs "https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh" | bash -s
-          sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
-
       - name: Inject NoMount Built-in, TCP BBRv3 & Unicode Bypass Fix
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
 
-          curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/master/setup.sh" | bash -s
+          curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash -s
 
           curl -fsSL -o /tmp/unicode.patch "https://raw.githubusercontent.com/WildKernels/kernel_patches/main/next/unicode_bypass_fix_6.1-.patch"
           patch -p1 --forward --fuzz=3 < /tmp/unicode.patch || true
@@ -176,11 +153,34 @@ jobs:
           fi
           echo "NoMount, Unicode Fix e TCP BBRv3 aplicados com sucesso!"
 
+      - name: Apply GKI 5.15 Ptrace Leak Fix (Local)
+        run: |
+          set -euo pipefail
+          cd $GITHUB_WORKSPACE/gki_kernel/common
+          if [ ! -f "$GITHUB_WORKSPACE/gki_ptrace.patch" ]; then
+            echo "ERRO: Arquivo gki_ptrace.patch nao encontrado na raiz do repositorio!"
+            exit 1
+          fi
+          patch -p1 --forward < "$GITHUB_WORKSPACE/gki_ptrace.patch"
+          REJ=$(find . -name '*.rej' -print -quit)
+          if [ -n "$REJ" ]; then
+            echo "ERRO CRITICO: Ptrace patch deixou rejeicao em $REJ"
+            exit 1
+          fi
+          echo "Ptrace Leak Fix aplicado com sucesso!"
+
+      - name: Inject Baseband-Guard (BBG) Security LSM
+        run: |
+          set -euo pipefail
+          cd $GITHUB_WORKSPACE/gki_kernel/common
+          curl -LSs "https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh" | bash -s
+          sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
+
       - name: Generate zchip_optimize.fragment
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
           cat << 'EOF' > arch/arm64/configs/zchip_optimize.fragment
-          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS
+          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS + NOMOUNT
           CONFIG_KSU=y
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
