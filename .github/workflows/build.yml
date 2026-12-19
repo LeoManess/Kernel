@@ -229,13 +229,10 @@ jobs:
           CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh
-echo "-Zeus-Kernel"
-' > scripts/setlocalversion
+          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
-          cat << 'EOF' >> build.config.gki.aarch64
-          POST_DEFCONFIG_CMDS="KCONFIG_CONFIG=\${OUT_DIR}/.config \${ROOT_DIR}/common/scripts/kconfig/merge_config.sh -m -r \${OUT_DIR}/.config \${ROOT_DIR}/common/arch/arm64/configs/zchip_optimize.fragment && \${ROOT_DIR}/common/scripts/config --file \${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr -e NET_SCH_CAKE -e DEFAULT_CAKE --set-str DEFAULT_NET_SCH cake -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP && make -C \${ROOT_DIR}/common O=\${OUT_DIR} olddefconfig && make -C \${ROOT_DIR}/common O=\${OUT_DIR} modules_prepare && cp \${OUT_DIR}/modules.order \${ROOT_DIR}/common/android/gki_aarch64_modules"
-          EOF
+          echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
+          echo 'POST_DEFCONFIG_CMDS="KCONFIG_CONFIG=\${OUT_DIR}/.config \${ROOT_DIR}/common/scripts/kconfig/merge_config.sh -m -r \${OUT_DIR}/.config \${ROOT_DIR}/common/arch/arm64/configs/zchip_optimize.fragment && \${ROOT_DIR}/common/scripts/config --file \${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr -e NET_SCH_CAKE -e DEFAULT_CAKE --set-str DEFAULT_NET_SCH cake -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP && make -C \${ROOT_DIR}/common O=\${OUT_DIR} ARCH=arm64 olddefconfig && make -C \${ROOT_DIR}/common O=\${OUT_DIR} ARCH=arm64 modules_prepare && cp \${OUT_DIR}/modules.order \${ROOT_DIR}/common/android/gki_aarch64_modules"' >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
