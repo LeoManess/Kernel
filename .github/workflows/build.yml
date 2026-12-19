@@ -70,14 +70,14 @@ jobs:
 
           if ! grep -q 'i_user_ns' include/linux/fs.h; then
             python3 -c '
-          import re
-          with open("fs/susfs.c", "r") as f:
-              content = f.read()
-          content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
-          with open("fs/susfs.c", "w") as f:
-              f.write(content)
-          print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")
-          '
+import re
+with open("fs/susfs.c", "r") as f:
+    content = f.read()
+content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
+with open("fs/susfs.c", "w") as f:
+    f.write(content)
+print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")
+'
           fi
 
           patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
@@ -85,29 +85,29 @@ jobs:
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
           python3 -c '
-          import re
-          with open("kernel/policy/app_profile.c", "r") as f:
-              c = f.read()
-          headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
-          if "susfs_def.h" not in c:
-              c = headers + c
-          if "susfs_is_current_ksu_domain" not in c:
-              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
-          c = re.sub(r"\bp->", "current->", c)
-          c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
-          c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
-          with open("kernel/policy/app_profile.c", "w") as f:
-              f.write(c)
+import re
+with open("kernel/policy/app_profile.c", "r") as f:
+    c = f.read()
+headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+if "susfs_def.h" not in c:
+    c = headers + c
+if "susfs_is_current_ksu_domain" not in c:
+    c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
+c = re.sub(r"\bp->", "current->", c)
+c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
+c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
+with open("kernel/policy/app_profile.c", "w") as f:
+    f.write(c)
 
-          with open("kernel/hook/setuid_hook.c", "r") as f:
-              s = f.read()
-          s_headers = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
-          if "susfs_def.h" not in s:
-              s = s_headers + s
-          s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", s, flags=re.M)
-          with open("kernel/hook/setuid_hook.c", "w") as f:
-              f.write(s)
-          '
+with open("kernel/hook/setuid_hook.c", "r") as f:
+    s = f.read()
+s_headers = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+if "susfs_def.h" not in s:
+    s = s_headers + s
+s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", s, flags=re.M)
+with open("kernel/hook/setuid_hook.c", "w") as f:
+    f.write(s)
+'
           find . -name '*.rej' -delete
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -141,17 +141,17 @@ jobs:
           patch -p1 --forward --fuzz=3 < "$BBR3_PATCH" || true
           if [ -f "net/ipv4/sysctl_net_ipv4.c.rej" ]; then
             python3 -c '
-          with open("net/ipv4/sysctl_net_ipv4.c.rej") as f:
-              rej = f.read()
-          added = [l[1:] for l in rej.splitlines() if l.startswith("+") and not l.startswith("+++")]
-          with open("net/ipv4/sysctl_net_ipv4.c") as f:
-              src = f.read()
-          target = "static struct ctl_table ipv4_table[] = {"
-          if target in src and added:
-              src = src.replace(target, target + "\n" + "\n".join(added), 1)
-              with open("net/ipv4/sysctl_net_ipv4.c", "w") as f:
-                  f.write(src)
-          '
+with open("net/ipv4/sysctl_net_ipv4.c.rej") as f:
+    rej = f.read()
+added = [l[1:] for l in rej.splitlines() if l.startswith("+") and not l.startswith("+++")]
+with open("net/ipv4/sysctl_net_ipv4.c") as f:
+    src = f.read()
+target = "static struct ctl_table ipv4_table[] = {"
+if target in src and added:
+    src = src.replace(target, target + "\n" + "\n".join(added), 1)
+    with open("net/ipv4/sysctl_net_ipv4.c", "w") as f:
+        f.write(src)
+'
             rm -f net/ipv4/sysctl_net_ipv4.c.rej
           fi
 
@@ -249,6 +249,7 @@ jobs:
           CONFIG_BBG=y
           EOF
 
+          ./scripts/config --file arch/arm64/configs/gki_defconfig -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
@@ -261,6 +262,7 @@ jobs:
           ccache -z
           FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
+          grep -q "CONFIG_TCP_CONG_BBR=y" out/android13-5.15/common/.config || { echo "ERRO: CONFIG_TCP_CONG_BBR nao ficou ativo no .config!"; exit 1; }
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
         run: |
@@ -285,20 +287,8 @@ jobs:
           cp "$KERNEL_IMAGE" AnyKernel3/Image
           cd AnyKernel3
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/g' anykernel.sh
-          python3 -c '
-          import re
-          with open("anykernel.sh", "r") as f:
-              s = f.read()
-          block_code = """ACTIVE_SLOT=$(getprop ro.boot.slot_suffix)
-          [ -z "$ACTIVE_SLOT" ] && ACTIVE_SLOT=$(grep -o "androidboot.slot_suffix=[^ ]*" /proc/cmdline | cut -d= -f2)
-          [ -z "$ACTIVE_SLOT" ] && command -v bootctl >/dev/null 2>&1 && { [ "$(bootctl get-current-slot 2>/dev/null)" = "1" ] && ACTIVE_SLOT="_b" || ACTIVE_SLOT="_a"; }
-          ui_print "Active slot detected: $ACTIVE_SLOT"
-          BLOCK=/dev/block/bootdevice/by-name/boot$ACTIVE_SLOT;"""
-          s = re.sub(r"^BLOCK=.*", lambda m: block_code, s, flags=re.M)
-          with open("anykernel.sh", "w") as f:
-              f.write(s)
-          '
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=auto;/g' anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=boot;|g' anykernel.sh
           sed -i 's/dump_boot;/split_boot;/g' anykernel.sh
           sed -i 's/write_boot;/flash_boot;/g' anykernel.sh
           sed -i 's/device.name1=.*/device.name1=tapas/g' anykernel.sh
