@@ -211,6 +211,8 @@ jobs:
           CONFIG_DEFAULT_BBR=y
           CONFIG_DEFAULT_TCP_CONG="bbr"
           CONFIG_NET_SCH_CAKE=y
+          CONFIG_DEFAULT_CAKE=y
+          CONFIG_DEFAULT_NET_SCH="cake"
           CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_WIREGUARD=y
 
@@ -227,9 +229,13 @@ jobs:
           CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
+          printf '#!/bin/sh
+echo "-Zeus-Kernel"
+' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
-          echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
+          cat << 'EOF' >> build.config.gki.aarch64
+          POST_DEFCONFIG_CMDS="KCONFIG_CONFIG=\${OUT_DIR}/.config \${ROOT_DIR}/common/scripts/kconfig/merge_config.sh -m -r \${OUT_DIR}/.config \${ROOT_DIR}/common/arch/arm64/configs/zchip_optimize.fragment && \${ROOT_DIR}/common/scripts/config --file \${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr -e NET_SCH_CAKE -e DEFAULT_CAKE --set-str DEFAULT_NET_SCH cake -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP && make -C \${ROOT_DIR}/common O=\${OUT_DIR} olddefconfig && make -C \${ROOT_DIR}/common O=\${OUT_DIR} modules_prepare && cp \${OUT_DIR}/modules.order \${ROOT_DIR}/common/android/gki_aarch64_modules"
+          EOF
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -264,7 +270,7 @@ jobs:
           cd AnyKernel3
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
           sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1;/g' anykernel.sh
-          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|g' anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=auto;|g' anykernel.sh
           sed -i 's/dump_boot;/split_boot;/g' anykernel.sh
           sed -i 's/write_boot;/flash_boot;/g' anykernel.sh
           sed -i 's/device.name1=.*/device.name1=tapas/g' anykernel.sh
