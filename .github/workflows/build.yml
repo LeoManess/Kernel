@@ -227,7 +227,9 @@ jobs:
           CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
+          printf '#!/bin/sh
+echo "-Zeus-Kernel"
+' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
@@ -272,31 +274,48 @@ jobs:
           sed -i 's/device.name3=.*/device.name3=sapphire/g' anykernel.sh
           sed -i 's/device.name4=.*/device.name4=sapphiren/g' anykernel.sh
           sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Official KSU + SUSFS + Ptrace)/g' anykernel.sh
-          python3 -c '
-          p = "tools/ak3-core.sh"
-          with open(p, "r", encoding="utf-8") as f:
-              data = f.read()
-          old = """      if [ ! "$SLOT" -a "$IS_SLOT_DEVICE" == 1 ]; then
+          python3 - << 'PYEOF'
+          from pathlib import Path
+
+          p = Path("tools/ak3-core.sh")
+          data = p.read_text(encoding="utf-8")
+
+          old = '      if [ ! "$SLOT" -a "$IS_SLOT_DEVICE" == 1 ]; then
         abort "Unable to determine active slot. Aborting...";
-      fi;"""
-          new = """      if [ ! "$SLOT" ]; then
-        SLOT=$(bootctl get-current-slot 2>/dev/null);
-        case $SLOT in
-          0) SLOT=_a;;
-          1) SLOT=_b;;
-        esac;
-      fi;
-      if [ ! "$SLOT" -a "$IS_SLOT_DEVICE" == 1 ]; then
-        if [ -e /dev/block/bootdevice/by-name/boot_a ] || [ -e /dev/block/by-name/boot_a ]; then
-          SLOT=_a;
-        else
-          abort "Unable to determine active slot. Aborting...";
-        fi;
-      fi;"""
+      fi;'
+          new = (
+              '      if [ ! "$SLOT" ]; then
+'
+              '        SLOT=$(bootctl get-current-slot 2>/dev/null);
+'
+              '        case $SLOT in
+'
+              '          0) SLOT=_a;;
+'
+              '          1) SLOT=_b;;
+'
+              '        esac;
+'
+              '      fi;
+'
+              '      if [ ! "$SLOT" -a "$IS_SLOT_DEVICE" == 1 ]; then
+'
+              '        if [ -e /dev/block/bootdevice/by-name/boot_a ] || [ -e /dev/block/by-name/boot_a ]; then
+'
+              '          SLOT=_a;
+'
+              '        else
+'
+              '          abort "Unable to determine active slot. Aborting...";
+'
+              '        fi;
+'
+              '      fi;'
+          )
+
           assert old in data, "Bloco de deteccao de SLOT nao encontrado em tools/ak3-core.sh"
-          with open(p, "w", encoding="utf-8", newline="\\n") as f:
-              f.write(data.replace(old, new, 1))
-          '
+          p.write_text(data.replace(old, new, 1), encoding="utf-8", newline="\n")
+          PYEOF
           zip -r9 ../Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip * -x .git README.md *placeholder
           cd ..
 
