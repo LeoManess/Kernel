@@ -69,14 +69,45 @@ jobs:
           cd gki_kernel/common
 
           if ! grep -q 'i_user_ns' include/linux/fs.h; then
-            python3 -c 'import re; f=open("fs/susfs.c","r"); c=f.read(); f.close(); c=re.sub(r"\bi_user_ns\s*\([^()]*\)","&init_user_ns",c); f=open("fs/susfs.c","w"); f.write(c); f.close(); print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")'
+            python3 -c '
+          import re
+          with open("fs/susfs.c", "r") as f:
+              content = f.read()
+          content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
+          with open("fs/susfs.c", "w") as f:
+              f.write(content)
+          print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")
+          '
           fi
 
           patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
 
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          python3 -c 'import re; f=open("kernel/policy/app_profile.c","r"); c=f.read(); f.close(); h="#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"; c=(h+c) if "susfs_def.h" not in c else c; c=c.replace("void ksu_seccomp_allow_cache","extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache",1) if "susfs_is_current_ksu_domain" not in c else c; c=re.sub(r"\bp->","current->",c); c=re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)","struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)",c); c=re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n","",c,flags=re.M); f=open("kernel/policy/app_profile.c","w"); f.write(c); f.close(); f=open("kernel/hook/setuid_hook.c","r"); s=f.read(); f.close(); sh="#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"; s=(sh+s) if "susfs_def.h" not in s else s; s=re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n","",s,flags=re.M); f=open("kernel/hook/setuid_hook.c","w"); f.write(s); f.close()'
+          python3 -c '
+          import re
+          with open("kernel/policy/app_profile.c", "r") as f:
+              c = f.read()
+          headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          if "susfs_def.h" not in c:
+              c = headers + c
+          if "susfs_is_current_ksu_domain" not in c:
+              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
+          c = re.sub(r"\bp->", "current->", c)
+          c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
+          c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
+          with open("kernel/policy/app_profile.c", "w") as f:
+              f.write(c)
+
+          with open("kernel/hook/setuid_hook.c", "r") as f:
+              s = f.read()
+          s_headers = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          if "susfs_def.h" not in s:
+              s = s_headers + s
+          s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", s, flags=re.M)
+          with open("kernel/hook/setuid_hook.c", "w") as f:
+              f.write(s)
+          '
           find . -name '*.rej' -delete
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -109,7 +140,18 @@ jobs:
           fi
           patch -p1 --forward --fuzz=3 < "$BBR3_PATCH" || true
           if [ -f "net/ipv4/sysctl_net_ipv4.c.rej" ]; then
-            python3 -c 'rej=open("net/ipv4/sysctl_net_ipv4.c.rej").read(); added=[l[1:] for l in rej.splitlines() if l.startswith("+") and not l.startswith("+++")]; src=open("net/ipv4/sysctl_net_ipv4.c").read(); target="static struct ctl_table ipv4_table[] = {"; src=src.replace(target,target+"\n"+"\n".join(added),1) if (target in src and added) else src; open("net/ipv4/sysctl_net_ipv4.c","w").write(src)'
+            python3 -c '
+          with open("net/ipv4/sysctl_net_ipv4.c.rej") as f:
+              rej = f.read()
+          added = [l[1:] for l in rej.splitlines() if l.startswith("+") and not l.startswith("+++")]
+          with open("net/ipv4/sysctl_net_ipv4.c") as f:
+              src = f.read()
+          target = "static struct ctl_table ipv4_table[] = {"
+          if target in src and added:
+              src = src.replace(target, target + "\n" + "\n".join(added), 1)
+              with open("net/ipv4/sysctl_net_ipv4.c", "w") as f:
+                  f.write(src)
+          '
             rm -f net/ipv4/sysctl_net_ipv4.c.rej
           fi
 
@@ -208,9 +250,7 @@ jobs:
           EOF
 
           ./scripts/config --file arch/arm64/configs/gki_defconfig -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr
-          printf '#!/bin/sh
-echo "-Zeus-Kernel"
-' > scripts/setlocalversion
+          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
@@ -321,7 +361,7 @@ echo "-Zeus-Kernel"
             • 🚀 **Full LTO (Clang/LLVM)** for maximum smoothness and responsiveness
             • 🔋 **Battery & Efficiency:** HZ 250, Schedutil with Energy Model (EAS), UCLAMP, and zero debug overhead
             • 🧠 **Memory & Heavy Gaming:** M-GLRU, ZRAM with default LZ4 (low latency), and proactive memory compaction
-            • 🌐 **Network & Stable Ping:** TCP BBRv3 + CAKE / `fq_codel` + native WireGuard
+            • 🌐 **Network & Stable Ping:** TCP BBR + CAKE / `fq_codel` + native WireGuard
             • 💾 **Storage & OTG:** IO_URING, F2FS compression, FUSE-BPF, and native exFAT / NTFS3 / CIFS support
 
             📦 **Installation:**
