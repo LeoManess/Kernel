@@ -249,12 +249,11 @@ jobs:
           CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh
-echo "-Zeus-Kernel"
-' > scripts/setlocalversion
+          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
-          echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
-          echo 'POST_DEFCONFIG_CMDS="${POST_DEFCONFIG_CMDS} && ${ROOT_DIR}/common/scripts/config --file ${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr && make -C ${OUT_DIR} olddefconfig"' >> build.config.gki.aarch64
+          cat << 'EOF' >> build.config.gki.aarch64
+          POST_DEFCONFIG_CMDS="check_defconfig && \${ROOT_DIR}/common/scripts/kconfig/merge_config.sh -m -O \${OUT_DIR} \${OUT_DIR}/.config \${ROOT_DIR}/common/arch/arm64/configs/zchip_optimize.fragment && \${ROOT_DIR}/common/scripts/config --file \${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr && make -C \${ROOT_DIR}/common O=\${OUT_DIR} olddefconfig"
+          EOF
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -262,8 +261,7 @@ echo "-Zeus-Kernel"
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
-          SKIP_DEFCONFIG_CHECK=1 FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
-          grep -E "TCP_CONG|BBR" out/android13-5.15/common/.config || true
+          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
