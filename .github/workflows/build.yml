@@ -69,45 +69,15 @@ jobs:
           cd gki_kernel/common
 
           if ! grep -q 'i_user_ns' include/linux/fs.h; then
-            python3 -c '
-          import re
-          with open("fs/susfs.c", "r") as f:
-              content = f.read()
-          content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
-          with open("fs/susfs.c", "w") as f:
-              f.write(content)
-          print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")
-          '
+            python3 -c 'import re; f=open("fs/susfs.c","r"); c=f.read(); f.close(); c=re.sub(r"\bi_user_ns\s*\([^()]*\)","&init_user_ns",c); f=open("fs/susfs.c","w"); f.write(c); f.close()'
           fi
 
           patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
 
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          python3 -c '
-          import re
-          with open("kernel/policy/app_profile.c", "r") as f:
-              c = f.read()
-          headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
-          if "susfs_def.h" not in c:
-              c = headers + c
-          if "susfs_is_current_ksu_domain" not in c:
-              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
-          c = re.sub(r"\bp->", "current->", c)
-          c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
-          c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
-          with open("kernel/policy/app_profile.c", "w") as f:
-              f.write(c)
-
-          with open("kernel/hook/setuid_hook.c", "r") as f:
-              s = f.read()
-          s_headers = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
-          if "susfs_def.h" not in s:
-              s = s_headers + s
-          s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", s, flags=re.M)
-          with open("kernel/hook/setuid_hook.c", "w") as f:
-              f.write(s)
-          '
+          python3 -c 'import re; f=open("kernel/policy/app_profile.c"); c=f.read(); f.close(); h="#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"; c=(h+c if "susfs_def.h" not in c else c); c=(c.replace("void ksu_seccomp_allow_cache","extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache",1) if "susfs_is_current_ksu_domain" not in c else c); c=re.sub(r"\bp->","current->",c); c=re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)","struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)",c); c=re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n","",c,flags=re.M); f=open("kernel/policy/app_profile.c","w"); f.write(c); f.close()'
+          python3 -c 'import re; f=open("kernel/hook/setuid_hook.c"); s=f.read(); f.close(); h="#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"; s=(h+s if "susfs_def.h" not in s else s); s=re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n","",s,flags=re.M); f=open("kernel/hook/setuid_hook.c","w"); f.write(s); f.close()'
           find . -name '*.rej' -delete
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -197,7 +167,7 @@ jobs:
           CONFIG_UCLAMP_TASK_GROUP=y
           CONFIG_DEBUG_KERNEL=n
 
-          # 4. MEMORIA, ZRAM LZ4 E M-GLRU (ZSMALLOC=m PRESERVA ABI GKI)
+          # 4. MEMORIA, ZRAM LZ4 E M-GLRU
           CONFIG_LRU_GEN=y
           CONFIG_LRU_GEN_ENABLED=y
           CONFIG_ZRAM_DEF_COMP_LZ4=y
@@ -231,14 +201,12 @@ jobs:
 echo "-Zeus-Kernel"
 ' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
-          echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
-          sed -i 's/KMI_SYMBOL_LIST_STRICT_MODE=1/KMI_SYMBOL_LIST_STRICT_MODE=0/g' build.config.gki* 2>/dev/null || true
-          cat << 'EOF' >> build.config.gki.aarch64
-          KMI_SYMBOL_LIST_STRICT_MODE=0
-          POST_DEFCONFIG_CMDS="KCONFIG_CONFIG=\${OUT_DIR}/.config \${ROOT_DIR}/common/scripts/kconfig/merge_config.sh -m -r \${OUT_DIR}/.config \${ROOT_DIR}/common/arch/arm64/configs/zchip_optimize.fragment && \${ROOT_DIR}/common/scripts/config --file \${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr -m NET_SCH_CAKE -m ZSMALLOC -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP && make -C \${ROOT_DIR}/common O=\${OUT_DIR} ARCH=arm64 olddefconfig && printf 'drivers/block/zram/zram.ko
+          sed -i 's/KMI_SYMBOL_LIST_STRICT_MODE=1/KMI_SYMBOL_LIST_STRICT_MODE=0/g' build.config.gki* || true
+          echo 'KMI_SYMBOL_LIST_STRICT_MODE=0' >> build.config.gki.aarch64
+          echo 'POST_DEFCONFIG_CMDS="check_defconfig && ${ROOT_DIR}/common/scripts/kconfig/merge_config.sh -m -O ${OUT_DIR} ${OUT_DIR}/.config ${ROOT_DIR}/common/arch/arm64/configs/zchip_optimize.fragment && ${ROOT_DIR}/common/scripts/config --file ${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr -m NET_SCH_CAKE -m ZSMALLOC -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP && make -C ${ROOT_DIR}/common O=${OUT_DIR} olddefconfig && printf '''drivers/block/zram/zram.ko
 mm/zsmalloc.ko
-' > \${ROOT_DIR}/common/android/gki_aarch64_modules"
-          EOF
+net/sched/sch_cake.ko
+''' > ${ROOT_DIR}/common/android/gki_aarch64_modules"' >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -246,7 +214,7 @@ mm/zsmalloc.ko
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
-          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 KMI_SYMBOL_LIST_STRICT_MODE=0 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          KMI_SYMBOL_LIST_STRICT_MODE=0 SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -271,25 +239,19 @@ mm/zsmalloc.ko
           unzip -q AnyKernel3.zip
           mv AnyKernel3-master AnyKernel3
           cp "$KERNEL_IMAGE" AnyKernel3/Image
-
-          mkdir -p AnyKernel3/ramdisk/overlay.d
           if [ -n "$CAKE_KO" ] && [ -f "$CAKE_KO" ]; then
-            cp "$CAKE_KO" AnyKernel3/ramdisk/overlay.d/sch_cake.ko
+            mkdir -p AnyKernel3/ramdisk/overlay.d/sbin
+            cp "$CAKE_KO" AnyKernel3/ramdisk/overlay.d/sbin/sch_cake.ko
+            printf 'on property:sys.boot_completed=1
+    insmod /overlay.d/sbin/sch_cake.ko
+    write /proc/sys/net/core/default_qdisc cake
+    write /proc/sys/net/ipv4/tcp_congestion_control bbr
+' > AnyKernel3/ramdisk/overlay.d/init.zeus_net.rc
           fi
-          cat << 'EOF' > AnyKernel3/ramdisk/overlay.d/init.zeus_net.rc
-          on late-fs
-              insmod /overlay.d/sch_cake.ko
-
-          on property:sys.boot_completed=1
-              write /proc/sys/net/core/default_qdisc cake
-              write /proc/sys/net/ipv4/tcp_congestion_control bbr
-          EOF
-          chmod 0750 AnyKernel3/ramdisk/overlay.d/init.zeus_net.rc
-
           cd AnyKernel3
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/g' anykernel.sh
           sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|g' anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/g' anykernel.sh
           sed -i 's/RAMDISK_COMPRESSION=.*/RAMDISK_COMPRESSION=auto;/g' anykernel.sh
           sed -i 's/PATCH_VBMETA_FLAG=.*/PATCH_VBMETA_FLAG=auto;/g' anykernel.sh
           sed -i 's/dump_boot;/split_boot;/g' anykernel.sh
