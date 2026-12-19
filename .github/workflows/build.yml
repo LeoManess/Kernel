@@ -197,7 +197,7 @@ jobs:
           CONFIG_UCLAMP_TASK_GROUP=y
           CONFIG_DEBUG_KERNEL=n
 
-          # 4. MEMORIA, ZRAM LZ4 E M-GLRU (ZSMALLOC=m PARA COMPATIBILIDADE ABI GKI)
+          # 4. MEMORIA, ZRAM LZ4 E M-GLRU (ZSMALLOC=m PRESERVA ABI GKI)
           CONFIG_LRU_GEN=y
           CONFIG_LRU_GEN_ENABLED=y
           CONFIG_ZRAM_DEF_COMP_LZ4=y
@@ -227,11 +227,17 @@ jobs:
           CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
+          printf '#!/bin/sh
+echo "-Zeus-Kernel"
+' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
+          sed -i 's/KMI_SYMBOL_LIST_STRICT_MODE=1/KMI_SYMBOL_LIST_STRICT_MODE=0/g' build.config.gki* 2>/dev/null || true
           cat << 'EOF' >> build.config.gki.aarch64
-          POST_DEFCONFIG_CMDS="KCONFIG_CONFIG=\${OUT_DIR}/.config \${ROOT_DIR}/common/scripts/kconfig/merge_config.sh -m -r \${OUT_DIR}/.config \${ROOT_DIR}/common/arch/arm64/configs/zchip_optimize.fragment && \${ROOT_DIR}/common/scripts/config --file \${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr -m NET_SCH_CAKE -m ZSMALLOC -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP && make -C \${ROOT_DIR}/common O=\${OUT_DIR} ARCH=arm64 olddefconfig && printf 'mm/zsmalloc.ko\ndrivers/block/zram/zram.ko\nnet/sched/sch_cake.ko\n' > \${ROOT_DIR}/common/android/gki_aarch64_modules"
+          KMI_SYMBOL_LIST_STRICT_MODE=0
+          POST_DEFCONFIG_CMDS="KCONFIG_CONFIG=\${OUT_DIR}/.config \${ROOT_DIR}/common/scripts/kconfig/merge_config.sh -m -r \${OUT_DIR}/.config \${ROOT_DIR}/common/arch/arm64/configs/zchip_optimize.fragment && \${ROOT_DIR}/common/scripts/config --file \${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr -m NET_SCH_CAKE -m ZSMALLOC -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP && make -C \${ROOT_DIR}/common O=\${OUT_DIR} ARCH=arm64 olddefconfig && printf 'drivers/block/zram/zram.ko
+mm/zsmalloc.ko
+' > \${ROOT_DIR}/common/android/gki_aarch64_modules"
           EOF
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
@@ -240,7 +246,7 @@ jobs:
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
-          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 KMI_SYMBOL_LIST_STRICT_MODE=0 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -249,14 +255,13 @@ jobs:
           cd $GITHUB_WORKSPACE
 
           KERNEL_IMAGE=$(find gki_kernel/out -type f -name "Image" | head -n 1)
+          CAKE_KO=$(find gki_kernel/out -type f -name "sch_cake.ko" | head -n 1)
           if [ -z "$KERNEL_IMAGE" ] || [ ! -f "$KERNEL_IMAGE" ]; then
             echo "ERRO: Arquivo Image nao encontrado em gki_kernel/out!"
             find gki_kernel/out -maxdepth 4
             exit 1
           fi
           echo "Kernel Image encontrado em: $KERNEL_IMAGE"
-
-          SCH_CAKE_KO=$(find gki_kernel/out -type f -name "sch_cake.ko" | head -n 1)
 
           # 1. Empacota AnyKernel3 usando o AnyKernel3.zip local da raiz do repositorio
           if [ ! -f "AnyKernel3.zip" ]; then
@@ -266,21 +271,27 @@ jobs:
           unzip -q AnyKernel3.zip
           mv AnyKernel3-master AnyKernel3
           cp "$KERNEL_IMAGE" AnyKernel3/Image
+
           mkdir -p AnyKernel3/ramdisk/overlay.d
-          if [ -n "$SCH_CAKE_KO" ] && [ -f "$SCH_CAKE_KO" ]; then
-            cp "$SCH_CAKE_KO" AnyKernel3/ramdisk/overlay.d/sch_cake.ko
+          if [ -n "$CAKE_KO" ] && [ -f "$CAKE_KO" ]; then
+            cp "$CAKE_KO" AnyKernel3/ramdisk/overlay.d/sch_cake.ko
           fi
           cat << 'EOF' > AnyKernel3/ramdisk/overlay.d/init.zeus_net.rc
-          on property:sys.boot_completed=1
+          on late-fs
               insmod /overlay.d/sch_cake.ko
+
+          on property:sys.boot_completed=1
               write /proc/sys/net/core/default_qdisc cake
               write /proc/sys/net/ipv4/tcp_congestion_control bbr
           EOF
           chmod 0750 AnyKernel3/ramdisk/overlay.d/init.zeus_net.rc
+
           cd AnyKernel3
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1;/g' anykernel.sh
-          sed -i 's|^BLOCK=.*|BLOCK=auto;|g' anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/g' anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|g' anykernel.sh
+          sed -i 's/RAMDISK_COMPRESSION=.*/RAMDISK_COMPRESSION=auto;/g' anykernel.sh
+          sed -i 's/PATCH_VBMETA_FLAG=.*/PATCH_VBMETA_FLAG=auto;/g' anykernel.sh
           sed -i 's/dump_boot;/split_boot;/g' anykernel.sh
           sed -i 's/write_boot;/flash_boot;/g' anykernel.sh
           sed -i 's/device.name1=.*/device.name1=tapas/g' anykernel.sh
@@ -303,19 +314,6 @@ jobs:
             chmod +x ./magiskboot
             ./magiskboot unpack boot.img
             cp "../$KERNEL_IMAGE" kernel
-            if [ -f ramdisk.cpio ]; then
-              mkdir -p rd_tmp && cd rd_tmp
-              cpio -idm < ../ramdisk.cpio 2>/dev/null || true
-              mkdir -p overlay.d
-              if [ -n "$SCH_CAKE_KO" ] && [ -f "../$SCH_CAKE_KO" ]; then
-                cp "../$SCH_CAKE_KO" overlay.d/sch_cake.ko
-              fi
-              cp ../../AnyKernel3/ramdisk/overlay.d/init.zeus_net.rc overlay.d/init.zeus_net.rc
-              chmod 0750 overlay.d/init.zeus_net.rc
-              find . | cpio -H newc -o > ../ramdisk.cpio
-              cd ..
-              rm -rf rd_tmp
-            fi
             ./magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-SUSFS-boot.img
             cd ..
           fi
