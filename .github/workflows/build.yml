@@ -118,7 +118,7 @@ jobs:
           fi
           echo "SUSFS injetado com sucesso sem rejeicoes!"
 
-      - name: Inject NoMount Built-in, TCP BBRv3 & Unicode Bypass Fix
+      - name: Inject NoMount Built-in & Unicode Bypass Fix
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -133,34 +133,12 @@ jobs:
           patch -p1 --forward --fuzz=3 < "$UNICODE_PATCH" || true
           find . -name '*.rej' -delete
 
-          BBR3_PATCH=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -name "0001-net-tcp-backport*.patch" | head -n 1)
-          if [ -z "$BBR3_PATCH" ]; then
-            echo "ERRO: Patch 0001-net-tcp-backport nao encontrado na raiz!"
-            exit 1
-          fi
-          patch -p1 --forward --fuzz=3 < "$BBR3_PATCH" || true
-          if [ -f "net/ipv4/sysctl_net_ipv4.c.rej" ]; then
-            python3 -c '
-          with open("net/ipv4/sysctl_net_ipv4.c.rej") as f:
-              rej = f.read()
-          added = [l[1:] for l in rej.splitlines() if l.startswith("+") and not l.startswith("+++")]
-          with open("net/ipv4/sysctl_net_ipv4.c") as f:
-              src = f.read()
-          target = "static struct ctl_table ipv4_table[] = {"
-          if target in src and added:
-              src = src.replace(target, target + "\n" + "\n".join(added), 1)
-              with open("net/ipv4/sysctl_net_ipv4.c", "w") as f:
-                  f.write(src)
-          '
-            rm -f net/ipv4/sysctl_net_ipv4.c.rej
-          fi
-
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
             echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
             exit 1
           fi
-          echo "NoMount, Unicode Fix e TCP BBRv3 aplicados com sucesso!"
+          echo "NoMount e Unicode Fix aplicados com sucesso!"
 
       - name: Apply GKI 5.15 Ptrace Leak Fix (Local)
         run: |
@@ -252,8 +230,6 @@ jobs:
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
-          echo 'POST_DEFCONFIG_CMDS="\${ROOT_DIR}/common/scripts/kconfig/merge_config.sh -m -O \${OUT_DIR} \${OUT_DIR}/.config \${ROOT_DIR}/common/arch/arm64/configs/zchip_optimize.fragment && \${ROOT_DIR}/common/scripts/config --file \${OUT_DIR}/.config -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG bbr -d TCP_CONG_BIC -d TCP_CONG_WESTWOOD -d TCP_CONG_HTCP && make -C \${ROOT_DIR}/common O=\${OUT_DIR} olddefconfig"' >> build.config.gki.aarch64
-          echo 'MODULES_LIST=""' >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
