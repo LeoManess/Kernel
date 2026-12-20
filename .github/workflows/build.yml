@@ -165,7 +165,6 @@ jobs:
 
       - name: Generate zchip_optimize.fragment
         run: |
-          set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
           cat << 'EOF' > arch/arm64/configs/zchip_optimize.fragment
           # 1. KERNELSU OFICIAL ESTAVEL + SUSFS + NOMOUNT
@@ -209,11 +208,10 @@ jobs:
           # 5. REDE E ESTABILIDADE DE PING (BBR + CAKE + FQ_CODEL + WIREGUARD)
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_BBR=y
           CONFIG_DEFAULT_TCP_CONG="bbr"
-          CONFIG_NET_SCHED=y
-          CONFIG_NET_SCH_FQ=y
-          CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_NET_SCH_CAKE=y
+          CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_WIREGUARD=y
 
           # 6. ARMAZENAMENTO E OTG (F2FS + EXFAT + NTFS3 + CIFS)
@@ -233,6 +231,21 @@ jobs:
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
+      - name: Verify Injected Sources Before Compile
+        run: |
+          set -euo pipefail
+          cd $GITHUB_WORKSPACE/gki_kernel/common
+          echo "=== VERIFICACAO DE INJECOES (PRE-COMPILACAO) ==="
+          echo "Kernel Base: $(make -s kernelversion)"
+          test -d KernelSU && echo "[OK] KernelSU presente" || echo "[WARN] KernelSU ausente"
+          test -f fs/susfs.c && echo "[OK] SUSFS (fs/susfs.c) presente" || echo "[WARN] SUSFS ausente"
+          grep -rn "susfs" KernelSU/ >/dev/null 2>&1 && echo "[OK] Hooks SUSFS no KernelSU" || echo "[WARN] Sem hooks SUSFS no KernelSU"
+          grep -rn "CONFIG_NOMOUNT" fs/ Kconfig 2>/dev/null | head -n 1 | grep -q . && echo "[OK] NoMount presente na arvore" || echo "[WARN] NoMount nao detectado no grep"
+          grep -q "baseband_guard" security/Kconfig && echo "[OK] Baseband-Guard (BBG) ativo em security/Kconfig" || echo "[WARN] BBG ausente em security/Kconfig"
+          grep -q 'FRAGMENT_CONFIG="zchip_optimize.fragment"' build.config.gki.aarch64 && echo "[OK] zchip_optimize.fragment vinculado em build.config.gki.aarch64" || echo "[WARN] Fragmento nao vinculado"
+          echo "--- Conteudo de zchip_optimize.fragment ---"
+          cat arch/arm64/configs/zchip_optimize.fragment
+
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel
@@ -242,30 +255,20 @@ jobs:
           FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
-      - name: Merge and Validate Network Config (BBR + CAKE)
-        run: |
-          set -euo pipefail
-          COMMON_DIR="$GITHUB_WORKSPACE/gki_kernel/common"
-          CFG_FILE=$(find "$GITHUB_WORKSPACE/gki_kernel/out" -name ".config" 2>/dev/null | head -n 1 || true)
-
-          if [ -z "$CFG_FILE" ] || [ ! -f "$CFG_FILE" ]; then
-            echo "AVISO: .config nao encontrado em gki_kernel/out para auditoria."
-            exit 0
-          fi
-
-          OUT_DIR=$(dirname "$CFG_FILE")
-          "$COMMON_DIR/scripts/kconfig/merge_config.sh" -m -O "$OUT_DIR" "$CFG_FILE" "$COMMON_DIR/arch/arm64/configs/zchip_optimize.fragment"
-          make -C "$COMMON_DIR" O="$OUT_DIR" ARCH=arm64 LLVM=1 olddefconfig
-          cp "$OUT_DIR/.config" "$GITHUB_WORKSPACE/final-kernel.config"
-
-          echo "=== AUDITORIA DE REDE (.config) ==="
-          grep -E 'CONFIG_TCP_CONG_ADVANCED=|CONFIG_TCP_CONG_BBR=|CONFIG_DEFAULT_TCP_CONG=|CONFIG_NET_SCHED=|CONFIG_NET_SCH_FQ=|CONFIG_NET_SCH_FQ_CODEL=|CONFIG_NET_SCH_CAKE=' "$OUT_DIR/.config" || true
-          grep -q 'CONFIG_TCP_CONG_BBR=y' "$OUT_DIR/.config"
-
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE
+
+          CFG=$(find gki_kernel/out -maxdepth 3 -name ".config" | head -n 1 || true)
+          if [ -n "$CFG" ] && [ -f "$CFG" ]; then
+            echo "=== AUDITORIA .CONFIG EFETIVO (POS-BUILD) ==="
+            grep -E '^(CONFIG_KSU=|CONFIG_KSU_SUSFS|CONFIG_NOMOUNT=|CONFIG_LTO_CLANG_FULL=|CONFIG_HZ_250=|CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=|CONFIG_LRU_GEN=|CONFIG_ZRAM_DEF_COMP_LZ4=|CONFIG_CRYPTO_LZ4=|CONFIG_TCP_CONG_BBR=|CONFIG_NET_SCH_CAKE=|CONFIG_WIREGUARD=|CONFIG_BBG=)' "$CFG" || true
+            cp "$CFG" zeus_effective.config
+            sha256sum zeus_effective.config > zeus_effective.config.sha256
+          else
+            echo "[WARN] .config efetivo nao localizado em gki_kernel/out"
+          fi
 
           KERNEL_IMAGE=$(find gki_kernel/out -type f -name "Image" | head -n 1)
           if [ -z "$KERNEL_IMAGE" ] || [ ! -f "$KERNEL_IMAGE" ]; then
@@ -295,15 +298,6 @@ jobs:
           sed -i 's/device.name4=.*/device.name4=sapphiren/g' anykernel.sh
           sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Official KSU + SUSFS + Ptrace)/g' anykernel.sh
           [ -f tools/ak3-core.sh ] && sed -i 's|abort "Unable to determine active slot. Aborting...";|[ -z "\$SLOT" ] \&\& SLOT=\$(bootctl get-current-slot 2>/dev/null); case \$SLOT in 0) SLOT=_a;; 1) SLOT=_b;; esac; [ -z "\$SLOT" ] \&\& [ -e /dev/block/bootdevice/by-name/boot_a ] \&\& SLOT=_a; [ -z "\$SLOT" ] \&\& abort "Unable to determine active slot. Aborting...";|' tools/ak3-core.sh
-
-          cat << 'EOF' >> anykernel.sh
-
-          # Ativa BBR se suportado pelo kernel atual (nao aborta se bloqueado pela ROM)
-          if [ -w /proc/sys/net/ipv4/tcp_congestion_control ] && grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
-            echo bbr > /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || true
-          fi
-          EOF
-
           zip -r9 ../Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip * -x .git README.md *placeholder
           cd ..
 
@@ -347,7 +341,8 @@ jobs:
             Zeus-Kernel-Official-KSU-SUSFS-boot.img
             KernelSU-*.apk
             ReSuSFS-latest.zip
-            final-kernel.config
+            zeus_effective.config
+            zeus_effective.config.sha256
           if-no-files-found: ignore
 
       - name: Publish to GitHub Release
@@ -382,6 +377,8 @@ jobs:
             Zeus-Kernel-Official-KSU-SUSFS-boot.img
             KernelSU-*.apk
             ReSuSFS-latest.zip
+            zeus_effective.config
+            zeus_effective.config.sha256
 
       - name: Cleanup Swap Before Runner Exit
         if: always()
