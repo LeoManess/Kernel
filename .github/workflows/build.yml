@@ -224,6 +224,34 @@ jobs:
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
           printf '\nPOST_DEFCONFIG_CMDS="post_defconfig_mglru"\npost_defconfig_mglru() {\n  if [ -f "${OUT_DIR}/.config" ]; then\n    "${KERNEL_DIR}/scripts/config" --file "${OUT_DIR}/.config" --enable LRU_GEN --enable LRU_GEN_ENABLED\n    make -C "${KERNEL_DIR}" O="${OUT_DIR}" olddefconfig\n  fi\n}\n' >> build.config.gki.aarch64
 
+      - name: Guard M-GLRU sysfs Against SmartCache Zeroing
+        run: |
+          set -euo pipefail
+          python3 -c '
+          from pathlib import Path
+          import re
+          p = Path("gki_kernel/common/mm/vmscan.c")
+          if not p.exists():
+              raise SystemExit("mm/vmscan.c nao encontrado")
+          src = p.read_text(encoding="utf-8")
+          marker = "/* zchip: block init SmartCache zeroing */"
+          if marker in src:
+              print("Guarda ja aplicada")
+              raise SystemExit(0)
+          pattern = re.compile(r"(static\s+ssize_t\s+(?:lru_gen_store_enabled|lru_gen_enabled_store)\s*\([^)]*\)\s*\{)")
+          m = pattern.search(src)
+          if not m:
+              raise SystemExit("Funcao sysfs do lru_gen_enabled nao encontrada em mm/vmscan.c")
+          brace_end = m.end()
+          guard = (
+              "\n\t" + marker + "\n"
+              "\tif (val == 0 && READ_ONCE(lru_gen_enabled))\n"
+              "\t\treturn len;\n"
+          )
+          p.write_text(src[:brace_end] + guard + src[brace_end:], encoding="utf-8")
+          print("Guarda injetada com sucesso em mm/vmscan.c")
+          '
+
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel
