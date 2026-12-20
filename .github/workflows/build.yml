@@ -229,6 +229,15 @@ jobs:
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
+          mkdir -p out
+          cp common/arch/arm64/configs/gki_defconfig out/.config 2>/dev/null || true
+          if [ -f common/scripts/kconfig/merge_config.sh ]; then
+            ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
+          fi
+          if [ -x common/scripts/config ] && [ -f out/.config ]; then
+            common/scripts/config --file out/.config --enable CONFIG_LRU_GEN --enable CONFIG_LRU_GEN_ENABLED
+          fi
+          grep -E "CONFIG_LRU_GEN" out/.config 2>/dev/null || true
           FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
