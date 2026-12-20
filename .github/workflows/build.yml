@@ -205,12 +205,7 @@ jobs:
           CONFIG_ZSMALLOC=y
           CONFIG_COMPACTION=y
 
-          # 5. REDE E ESTABILIDADE DE PING (BBR + CAKE + FQ_CODEL + WIREGUARD)
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_BBR=y
-          CONFIG_DEFAULT_TCP_CONG="bbr"
-          CONFIG_NET_SCH_CAKE=y
+          # 5. REDE E ESTABILIDADE DE PING (FQ_CODEL + WIREGUARD; BBR e CAKE deixados de fora por enquanto)
           CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_WIREGUARD=y
 
@@ -229,16 +224,14 @@ jobs:
 
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
-          cat << 'EOF_CFG' >> build.config.gki.aarch64
-FRAGMENT_CONFIG="zchip_optimize.fragment"
-POST_DEFCONFIG_CMDS="update_zchip_config"
-function update_zchip_config() {
+          echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
+          echo 'POST_DEFCONFIG_CMDS="apply_zchip_fragment"' >> build.config.gki.aarch64
+          cat << 'EOF_POST' >> build.config.gki.aarch64
+apply_zchip_fragment() {
   ${KERNEL_DIR}/scripts/kconfig/merge_config.sh -m -r -O ${OUT_DIR} ${OUT_DIR}/.config ${KERNEL_DIR}/arch/arm64/configs/zchip_optimize.fragment
-  (cd ${OUT_DIR} && make O=${OUT_DIR} ${TOOL_ARGS} olddefconfig)
-  echo "=== AUDITORIA zchip_optimize.fragment NO .config FINAL ==="
-  grep -E '^(CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_NOMOUNT|CONFIG_LOCALVERSION|CONFIG_LTO_CLANG|CONFIG_HZ|CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL|CONFIG_ENERGY_MODEL|CONFIG_UCLAMP|CONFIG_DEBUG_KERNEL|CONFIG_LRU_GEN|CONFIG_ZRAM_DEF_COMP_LZ4|CONFIG_CRYPTO_LZ4|CONFIG_ZSMALLOC|CONFIG_COMPACTION|CONFIG_NET_SCH_FQ_CODEL|CONFIG_WIREGUARD|CONFIG_IO_URING|CONFIG_F2FS_FS_COMPRESSION|CONFIG_FUSE_BPF|CONFIG_EXFAT_FS|CONFIG_NTFS3_FS|CONFIG_CIFS|CONFIG_SECCOMP|CONFIG_BBG)[= ]' ${OUT_DIR}/.config || true
+  make -C ${KERNEL_DIR} O=${OUT_DIR} ${TOOL_ARGS} olddefconfig
 }
-EOF_CFG
+EOF_POST
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
