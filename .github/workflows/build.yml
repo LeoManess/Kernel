@@ -222,15 +222,7 @@ jobs:
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
-          cat << 'HOOK_EOF' >> build.config.gki.aarch64
-POST_DEFCONFIG_CMDS="post_defconfig_mglru"
-post_defconfig_mglru() {
-  if [ -f "${OUT_DIR}/.config" ]; then
-    scripts/config --file "${OUT_DIR}/.config" --enable CONFIG_LRU_GEN --enable CONFIG_LRU_GEN_ENABLED
-    make -C "${KERNEL_DIR}" O="${OUT_DIR}" olddefconfig
-  fi
-}
-HOOK_EOF
+          printf '\nPOST_DEFCONFIG_CMDS="post_defconfig_mglru"\npost_defconfig_mglru() {\n  if [ -f "${OUT_DIR}/.config" ]; then\n    scripts/config --file "${OUT_DIR}/.config" --enable CONFIG_LRU_GEN --enable CONFIG_LRU_GEN_ENABLED\n    make -C "${KERNEL_DIR}" O="${OUT_DIR}" olddefconfig\n  fi\n}\n' >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
