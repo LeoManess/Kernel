@@ -239,6 +239,9 @@ jobs:
           fi
           grep -E "CONFIG_LRU_GEN" out/.config 2>/dev/null || true
           FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          echo "=== POS-BUILD .config AUDIT ==="
+          grep -E "CONFIG_LRU_GEN" out/.config 2>/dev/null || true
+          grep -nE "defconfig|merge_config|savedefconfig|olddefconfig|FRAGMENT_CONFIG" out/.config 2>/dev/null || true
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
