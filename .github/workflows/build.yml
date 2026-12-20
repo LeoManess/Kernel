@@ -200,7 +200,6 @@ jobs:
           # 4. MEMORIA, ZRAM LZ4 E M-GLRU
           CONFIG_LRU_GEN=y
           CONFIG_LRU_GEN_ENABLED=y
-          CONFIG_ZRAM_DEF_COMP_LZ4=y
           CONFIG_CRYPTO_LZ4=y
           CONFIG_ZSMALLOC=y
           CONFIG_COMPACTION=y
@@ -209,13 +208,11 @@ jobs:
           CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_WIREGUARD=y
 
-          # 6. ARMAZENAMENTO E OTG (F2FS + EXFAT + NTFS3 + CIFS)
+          # 6. ARMAZENAMENTO E OTG (F2FS + EXFAT)
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_FUSE_BPF=y
           CONFIG_EXFAT_FS=y
-          CONFIG_NTFS3_FS=y
-          CONFIG_CIFS=y
 
           # 7. SEGURANCA
           CONFIG_SECCOMP=y
