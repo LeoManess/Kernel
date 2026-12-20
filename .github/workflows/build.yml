@@ -222,6 +222,15 @@ jobs:
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
+          cat << 'HOOK_EOF' >> build.config.gki.aarch64
+POST_DEFCONFIG_CMDS="post_defconfig_mglru"
+post_defconfig_mglru() {
+  if [ -f "${OUT_DIR}/.config" ]; then
+    scripts/config --file "${OUT_DIR}/.config" --enable CONFIG_LRU_GEN --enable CONFIG_LRU_GEN_ENABLED
+    make -C "${KERNEL_DIR}" O="${OUT_DIR}" olddefconfig
+  fi
+}
+HOOK_EOF
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -240,7 +249,7 @@ jobs:
           grep -E "CONFIG_LRU_GEN" out/.config 2>/dev/null || true
           FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           echo "=== POS-BUILD .config AUDIT ==="
-          grep -E "CONFIG_LRU_GEN" out/.config 2>/dev/null || true
+          find out -name ".config" -exec grep -H -E "CONFIG_LRU_GEN" {} + 2>/dev/null || true
           grep -nE "defconfig|merge_config|savedefconfig|olddefconfig|FRAGMENT_CONFIG" out/.config 2>/dev/null || true
           ccache -s
 
