@@ -259,14 +259,25 @@ jobs:
           done
           BUILD_TOOLS_PATH="$PWD/build/kernel/build-tools/path/linux-x86"
           if [ -d "$BUILD_TOOLS_PATH" ]; then
-            for tool in clang ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip; do
+            rm -f "$BUILD_TOOLS_PATH/ld" "$BUILD_TOOLS_PATH/ld.lld" "$BUILD_TOOLS_PATH/cc" "$BUILD_TOOLS_PATH/gcc" 2>/dev/null || true
+            for tool in llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip; do
               if [ -x "$LLVM_BIN/$tool" ]; then
                 sudo ln -sf "$LLVM_BIN/$tool" "$BUILD_TOOLS_PATH/$tool"
               fi
             done
           fi
+          HOST_WRAP_DIR="$RUNNER_TEMP/host_gcc_wrap"
+          mkdir -p "$HOST_WRAP_DIR"
+          cat << 'EOF' > "$HOST_WRAP_DIR/ld"
+#!/usr/bin/env bash
+exec /usr/bin/ld.bfd "$@"
+EOF
+          chmod +x "$HOST_WRAP_DIR/ld"
+          ln -sf /usr/bin/ld.bfd "$HOST_WRAP_DIR/ld.bfd"
+          ln -sf /usr/bin/gcc "$HOST_WRAP_DIR/gcc"
+          ln -sf /usr/bin/g++ "$HOST_WRAP_DIR/g++"
           export CLANG_PREBUILT_BIN="/usr/lib/llvm-24/bin"
-          export PATH="/usr/lib/llvm-24/bin:/usr/local/bin:$PATH"
+          export PATH="$HOST_WRAP_DIR:/usr/bin:/usr/lib/llvm-24/bin:/usr/local/bin:$PATH"
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           export LLVM=1
