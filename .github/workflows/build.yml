@@ -36,9 +36,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ${{ runner.os }}-ccache-zeus-gki-clang24-ksu-${{ github.run_id }}
+          key: ${{ runner.os }}-ccache-zeus-gki-clang24-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-ccache-zeus-gki-clang24-ksu-
+            ${{ runner.os }}-ccache-zeus-gki-clang24-
 
       - name: Sync AOSP Common Kernel 5.15 Base
         run: |
@@ -53,20 +53,16 @@ jobs:
         run: |
           set -euo pipefail
           CLANG_DIR="$GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86/clang-upstream24"
-          mkdir -p "$CLANG_DIR"
-          CLANG_URL=$(curl -fsSL "https://api.github.com/repos/llvm/llvm-project/releases" | jq -r '[.[] | select(.tag_name | startswith("llvmorg-24.")) | .assets[]? | select(.name | test("linux-x86_64|Linux-X64") and endswith(".tar.xz")) | .browser_download_url] | first')
-          if [ -n "$CLANG_URL" ] && [ "$CLANG_URL" != "null" ]; then
-            curl -fsSL "$CLANG_URL" -o "$GITHUB_WORKSPACE/clang24.tar.xz"
-            tar -xf "$GITHUB_WORKSPACE/clang24.tar.xz" -C "$CLANG_DIR" --strip-components=1
-            rm -f "$GITHUB_WORKSPACE/clang24.tar.xz"
-          else
-            wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-            echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-24 main" | sudo tee /etc/apt/sources.list.d/llvm24.list >/dev/null || echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy main" | sudo tee /etc/apt/sources.list.d/llvm24.list >/dev/null
-            sudo apt-get update
-            sudo apt-get install -y clang-24 lld-24 llvm-24 || sudo apt-get install -y clang-22 lld-22 llvm-22 || sudo apt-get install -y clang lld llvm
-            LLVM_PREFIX=$(dirname $(dirname $(readlink -f $(which clang-24 || which clang-22 || which clang))))
-            cp -a "$LLVM_PREFIX"/* "$CLANG_DIR"/
-          fi
+          mkdir -p "$CLANG_DIR/bin"
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy main" | sudo tee /etc/apt/sources.list.d/llvm-snapshot.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y clang-24 lld-24 llvm-24
+          for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip llvm-as llvm-ranlib llvm-profdata llvm-cov; do
+            if [ -x "/usr/lib/llvm-24/bin/$tool" ]; then
+              ln -sf "/usr/lib/llvm-24/bin/$tool" "$CLANG_DIR/bin/$tool"
+            fi
+          done
           "$CLANG_DIR/bin/clang" --version
 
       - name: Inject Latest Official Stable KernelSU
@@ -79,36 +75,28 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
           printf '%s\n' \
-            "# 1. KERNELSU OFICIAL ESTAVEL" \
-            "CONFIG_KSU=y" \
-            "# 2. IDENTIFICACAO E FULL LTO" \
-            "CONFIG_LOCALVERSION=\"\"" \
-            "CONFIG_LOCALVERSION_AUTO=n" \
-            "CONFIG_LTO_CLANG_FULL=y" \
-            "CONFIG_LTO_CLANG_THIN=n" \
-            "# 3. CPU, AGENDADOR E BATERIA (HZ 250 + EAS + ZERO DEBUG)" \
-            "CONFIG_HZ_250=y" \
-            "CONFIG_HZ=250" \
-            "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y" \
-            "CONFIG_ENERGY_MODEL=y" \
-            "CONFIG_UCLAMP_TASK=y" \
-            "CONFIG_UCLAMP_TASK_GROUP=y" \
-            "CONFIG_DEBUG_KERNEL=n" \
-            "# 4. MEMORIA E ZRAM LZ4" \
-            "CONFIG_CRYPTO_LZ4=y" \
-            "CONFIG_ZSMALLOC=y" \
-            "CONFIG_COMPACTION=y" \
-            "# 5. REDE E ESTABILIDADE DE PING (FQ_CODEL + WIREGUARD)" \
-            "CONFIG_NET_SCH_FQ_CODEL=y" \
-            "CONFIG_WIREGUARD=y" \
-            "# 6. ARMAZENAMENTO E OTG (F2FS + EXFAT)" \
-            "CONFIG_IO_URING=y" \
-            "CONFIG_F2FS_FS_COMPRESSION=y" \
-            "CONFIG_FUSE_BPF=y" \
-            "CONFIG_EXFAT_FS=y" \
-            "# 7. SEGURANCA" \
-            "CONFIG_SECCOMP=y" > arch/arm64/configs/zchip_optimize.fragment
-
+            'CONFIG_KSU=y' \
+            'CONFIG_LOCALVERSION=""' \
+            'CONFIG_LOCALVERSION_AUTO=n' \
+            'CONFIG_LTO_CLANG_FULL=y' \
+            'CONFIG_LTO_CLANG_THIN=n' \
+            'CONFIG_HZ_250=y' \
+            'CONFIG_HZ=250' \
+            'CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y' \
+            'CONFIG_ENERGY_MODEL=y' \
+            'CONFIG_UCLAMP_TASK=y' \
+            'CONFIG_UCLAMP_TASK_GROUP=y' \
+            'CONFIG_DEBUG_KERNEL=n' \
+            'CONFIG_CRYPTO_LZ4=y' \
+            'CONFIG_ZSMALLOC=y' \
+            'CONFIG_COMPACTION=y' \
+            'CONFIG_NET_SCH_FQ_CODEL=y' \
+            'CONFIG_WIREGUARD=y' \
+            'CONFIG_IO_URING=y' \
+            'CONFIG_F2FS_FS_COMPRESSION=y' \
+            'CONFIG_FUSE_BPF=y' \
+            'CONFIG_EXFAT_FS=y' \
+            'CONFIG_SECCOMP=y' > arch/arm64/configs/zchip_optimize.fragment
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
@@ -211,9 +199,22 @@ jobs:
           tag_name: zeus-ksu-clang24-${{ github.run_number }}
           name: Zeus Kernel GKI 5.15 | Clang 24 + Official KSU (Build #${{ github.run_number }})
           body: |
-            ⚡ **Zeus Kernel | GKI 5.15 (Clang 24 + Official KSU)** ⚡
-            📱 **Devices:** `tapas` / `topaz` / `sapphire` / `sapphiren`
-            🐧 **Base:** Linux 5.15 (AOSP Android 13 GKI) + **Clang 24 Upstream** + **Official Stable KernelSU**
+            ⚡ **Zeus Kernel | GKI 5.15 (Clang 24 Upstream)** ⚡
+            📱 **Devices:**
+            • Redmi Note 12 4G (`tapas` / `topaz`)
+            • Redmi Note 13 4G (`sapphire` / `sapphiren`) — *AnyKernel3 only*
+            🐧 **Base:** Linux 5.15.223 (AOSP Android 13 GKI)
+
+            ✨ **Build Highlights:**
+            • 🛠️ **Upstream Clang 24** toolchain
+            • 🛡️ **Official Stable KernelSU** natively integrated
+            • 🚀 **Full LTO (Clang/LLVM)** for maximum smoothness and responsiveness
+            • 🔋 **Battery & Efficiency:** HZ 250, Schedutil with Energy Model (EAS), UCLAMP, and zero debug overhead
+
+            📦 **Installation:**
+            1. Flash `Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip` via Custom Recovery (recommended for all supported devices).
+            2. *(Optional for `tapas`/`topaz` only)*: Flash `Zeus-Kernel-Official-KSU-Clang24-boot.img` via Fastboot.
+            3. Install the **Official KernelSU** manager and reboot.
           files: |
             Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip
             Zeus-Kernel-Official-KSU-Clang24-boot.img
