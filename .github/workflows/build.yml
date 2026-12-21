@@ -1,4 +1,4 @@
-name: Build Zeus Kernel GKI 5.15 (Official KSU + SUSFS + Ptrace)
+name: Build Zeus Kernel GKI 5.15 (Clang 24 + Official KSU)
 
 on:
   workflow_dispatch:
@@ -36,9 +36,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ${{ runner.os }}-ccache-zeus-gki-ksu-susfs-${{ github.run_id }}
+          key: ${{ runner.os }}-ccache-zeus-gki-clang24-ksu-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-ccache-zeus-gki-ksu-susfs-
+            ${{ runner.os }}-ccache-zeus-gki-clang24-ksu-
 
       - name: Sync AOSP Common Kernel 5.15 Base
         run: |
@@ -49,186 +49,43 @@ jobs:
           ./repo sync -c -j$(nproc --all) --no-tags --no-clone-bundle --optimized-fetch --prune
           rm -rf .repo
 
+      - name: Setup Clang 24 Upstream
+        run: |
+          set -euo pipefail
+          CLANG_DIR="$GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86/clang-upstream24"
+          mkdir -p "$CLANG_DIR"
+          CLANG_URL=$(curl -fsSL "https://api.github.com/repos/llvm/llvm-project/releases" | jq -r '[.[] | select(.tag_name | startswith("llvmorg-24.")) | .assets[]? | select(.name | test("clang\+llvm-24\..*x86_64-linux-gnu.*\.tar\.(xz|gz)$")) | .browser_download_url] | first')
+          if [ -n "$CLANG_URL" ] && [ "$CLANG_URL" != "null" ]; then
+            echo "Baixando Clang 24 Upstream: $CLANG_URL"
+            curl -fsSL -o /tmp/clang24.tar "$CLANG_URL"
+            tar -xf /tmp/clang24.tar --strip-components=1 -C "$CLANG_DIR"
+            rm -f /tmp/clang24.tar
+          else
+            echo "Instalando Clang 24 via apt.llvm.org..."
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+            echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-24 main" | sudo tee /etc/apt/sources.list.d/llvm-24.list
+            sudo apt-get update
+            sudo apt-get install -y clang-24 lld-24 llvm-24
+            mkdir -p "$CLANG_DIR/bin" "$CLANG_DIR/lib"
+            for tool in /usr/lib/llvm-24/bin/*; do
+              ln -sf "$tool" "$CLANG_DIR/bin/$(basename "$tool")"
+            done
+            cp -rn /usr/lib/llvm-24/lib/* "$CLANG_DIR/lib/" 2>/dev/null || true
+          fi
+          "$CLANG_DIR/bin/clang" --version
+
       - name: Inject Latest Official Stable KernelSU
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
           curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | jq -r '.tag_name')"
 
-      - name: Inject SUSFS with WildKernels 5.15 Fixes
-        run: |
-          set -euo pipefail
-          cd $GITHUB_WORKSPACE
-
-          git clone --depth=1 -b gki-android13-5.15 https://gitlab.com/simonpunk/susfs4ksu.git susfs_515
-          git clone --depth=1 -b gki-android14-6.1 https://gitlab.com/simonpunk/susfs4ksu.git susfs_61
-
-          cp -r susfs_515/kernel_patches/fs/* gki_kernel/common/fs/
-          cp -r susfs_515/kernel_patches/include/linux/* gki_kernel/common/include/linux/
-
-          cd gki_kernel/common
-
-          if ! grep -q 'i_user_ns' include/linux/fs.h; then
-            python3 -c '
-          import re
-          with open("fs/susfs.c", "r") as f:
-              content = f.read()
-          content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
-          with open("fs/susfs.c", "w") as f:
-              f.write(content)
-          print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")
-          '
-          fi
-
-          patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch || true
-          if [ -f "security/selinux/status.c.rej" ]; then
-            python3 -c '
-          import re
-          with open("security/selinux/status.c.rej", "r") as f:
-              rej = f.read()
-          added = [line[1:] for line in rej.splitlines() if line.startswith("+") and not line.startswith("+++")]
-          with open("security/selinux/status.c", "r") as f:
-              src = f.read()
-          if added and "susfs" not in src:
-              m = re.search(r"void\s+selinux_status_update_setenforce\s*\([^)]*\)\s*\{", src)
-              if m:
-                  idx = src.find("}", m.end())
-                  if idx != -1:
-                      inject = "\n\t" + "\n\t".join(line.strip() for line in added if line.strip()) + "\n"
-                      src = src[:idx] + inject + src[idx:]
-                      with open("security/selinux/status.c", "w") as f:
-                          f.write(src)
-                      print("security/selinux/status.c atualizado com o hunk oficial do susfs4ksu")
-          '
-            if grep -q "susfs" security/selinux/status.c; then
-              rm -f security/selinux/status.c.rej
-            fi
-          fi
-
-          cd KernelSU
-          patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          python3 -c '
-          import re
-          with open("kernel/policy/app_profile.c", "r") as f:
-              c = f.read()
-          headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
-          if "susfs_def.h" not in c:
-              c = headers + c
-          if "susfs_is_current_ksu_domain" not in c:
-              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
-          c = re.sub(r"\bp->", "current->", c)
-          c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
-          c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
-          with open("kernel/policy/app_profile.c", "w") as f:
-              f.write(c)
-
-          with open("kernel/hook/setuid_hook.c", "r") as f:
-              s = f.read()
-          s_headers = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
-          if "susfs_def.h" not in s:
-              s = s_headers + s
-          s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", s, flags=re.M)
-          with open("kernel/hook/setuid_hook.c", "w") as f:
-              f.write(s)
-          '
-          find . -name '*.rej' -delete
-
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          REJ=$(find . -name '*.rej' -print -quit)
-          if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: SUSFS patch deixou rejeicao em $REJ"
-            exit 1
-          fi
-          echo "SUSFS injetado com sucesso sem rejeicoes!"
-
-      - name: Inject NoMount Built-in & Unicode Bypass Fix
-        run: |
-          set -euo pipefail
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-
-          curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash -s
-
-          UNICODE_PATCH=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -name "unicode_bypass_fix*.patch" | head -n 1)
-          if [ -z "$UNICODE_PATCH" ]; then
-            echo "ERRO: Patch unicode_bypass_fix nao encontrado na raiz!"
-            exit 1
-          fi
-          patch -p1 --forward --fuzz=3 < "$UNICODE_PATCH" || true
-          find . -name '*.rej' -delete
-
-          REJ=$(find . -name '*.rej' -print -quit)
-          if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
-            exit 1
-          fi
-          echo "NoMount e Unicode Fix aplicados com sucesso!"
-
-      - name: Apply GKI 5.15 Ptrace Leak Fix (Local)
-        run: |
-          set -euo pipefail
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          if [ ! -f "$GITHUB_WORKSPACE/gki_ptrace.patch" ]; then
-            echo "ERRO: Arquivo gki_ptrace.patch nao encontrado na raiz do repositorio!"
-            exit 1
-          fi
-          patch -p1 --forward < "$GITHUB_WORKSPACE/gki_ptrace.patch"
-          REJ=$(find . -name '*.rej' -print -quit)
-          if [ -n "$REJ" ]; then
-            echo "ERRO CRITICO: Ptrace patch deixou rejeicao em $REJ"
-            exit 1
-          fi
-          echo "Ptrace Leak Fix aplicado com sucesso!"
-
-      - name: Inject Baseband-Guard (BBG) Security LSM
-        run: |
-          set -euo pipefail
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          curl -LSs "https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh" | bash -s
-          sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
-
-      - name: Setup Clang 24 Upstream
-        run: |
-          set -euo pipefail
-          CLANG_DIR="$GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86/clang-upstream24"
-          mkdir -p "$CLANG_DIR"
-          CLANG_URL=$(curl -fsSL "https://api.github.com/repos/llvm/llvm-project/releases" | jq -r '[.[] | select(.tag_name | startswith("llvmorg-24")) | .assets[]? | select(.name | test("clang\\+llvm-24.*x86_64-linux-gnu.*\\.tar\\.(xz|gz)$")) | .browser_download_url] | first // empty')
-          if [ -n "$CLANG_URL" ]; then
-            echo "Baixando Clang 24 Upstream: $CLANG_URL"
-            curl -fsSL "$CLANG_URL" -o /tmp/clang24.tar.xz
-            tar -xf /tmp/clang24.tar.xz -C "$CLANG_DIR" --strip-components=1
-            rm -f /tmp/clang24.tar.xz
-          else
-            echo "Instalando Clang 24 Upstream via apt.llvm.org..."
-            wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-            echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-24 main" | sudo tee /etc/apt/sources.list.d/llvm-24.list >/dev/null
-            sudo apt-get update
-            sudo apt-get install -y clang-24 lld-24 llvm-24
-            mkdir -p "$CLANG_DIR/bin"
-            for tool in /usr/bin/*-24; do
-              base=$(basename "$tool" -24)
-              ln -sf "$tool" "$CLANG_DIR/bin/$base"
-            done
-          fi
-          "$CLANG_DIR/bin/clang" --version
-
       - name: Generate zchip_optimize.fragment
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
           cat << 'EOF' > arch/arm64/configs/zchip_optimize.fragment
-          # 1. KERNELSU OFICIAL ESTAVEL + SUSFS + NOMOUNT
+          # 1. KERNELSU OFICIAL ESTAVEL
           CONFIG_KSU=y
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          CONFIG_KSU_SUSFS_ENABLE_LOG=y
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_KSU_SUSFS_SUS_MAP=y
-          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-          CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
-          CONFIG_NOMOUNT=y
 
           # 2. IDENTIFICACAO E FULL LTO
           CONFIG_LOCALVERSION=""
@@ -245,7 +102,7 @@ jobs:
           CONFIG_UCLAMP_TASK_GROUP=y
           CONFIG_DEBUG_KERNEL=n
 
-          # 4. MEMORIA, ZRAM LZ4 E M-GLRU
+          # 4. MEMORIA, ZRAM LZ4 E COMPACTION
           CONFIG_CRYPTO_LZ4=y
           CONFIG_ZSMALLOC=y
           CONFIG_COMPACTION=y
@@ -262,10 +119,11 @@ jobs:
 
           # 7. SEGURANCA
           CONFIG_SECCOMP=y
-          CONFIG_BBG=y
           EOF
 
-          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
+          printf '#!/bin/sh
+echo "-Zeus-Kernel"
+' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
@@ -274,20 +132,18 @@ jobs:
           cd $GITHUB_WORKSPACE/gki_kernel
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
-          export CLANG_PREBUILT_BIN=prebuilts/clang/host/linux-x86/clang-upstream24/bin
-          export PATH="$GITHUB_WORKSPACE/gki_kernel/$CLANG_PREBUILT_BIN:$PATH"
+          ccache -z
           GCC_LIB_DIR=$(dirname $(gcc -print-libgcc-file-name))
           export HOSTLDFLAGS="-L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu -Wl,-rpath,${GCC_LIB_DIR}"
           export LIBRARY_PATH="${GCC_LIB_DIR}:/usr/lib/x86_64-linux-gnu:${LIBRARY_PATH:-}"
-          ccache -z
+          export CLANG_PREBUILT_BIN="prebuilts/clang/host/linux-x86/clang-upstream24/bin"
+          export PATH="$GITHUB_WORKSPACE/gki_kernel/$CLANG_PREBUILT_BIN:$PATH"
           mkdir -p out
           cp common/arch/arm64/configs/gki_defconfig out/.config 2>/dev/null || true
           if [ -f common/scripts/kconfig/merge_config.sh ]; then
             ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
           fi
           KCFLAGS="-Wno-error" FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
-          echo "=== POS-BUILD .config AUDIT ==="
-          grep -nE "defconfig|merge_config|savedefconfig|olddefconfig|FRAGMENT_CONFIG" out/.config 2>/dev/null || true
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -321,9 +177,9 @@ jobs:
           sed -i 's/device.name2=.*/device.name2=topaz/g' anykernel.sh
           sed -i 's/device.name3=.*/device.name3=sapphire/g' anykernel.sh
           sed -i 's/device.name4=.*/device.name4=sapphiren/g' anykernel.sh
-          sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Official KSU + SUSFS + Ptrace)/g' anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Clang 24 + Official KSU)/g' anykernel.sh
           [ -f tools/ak3-core.sh ] && sed -i 's|abort "Unable to determine active slot. Aborting...";|[ -z "\$SLOT" ] \&\& SLOT=\$(bootctl get-current-slot 2>/dev/null); case \$SLOT in 0) SLOT=_a;; 1) SLOT=_b;; esac; [ -z "\$SLOT" ] \&\& [ -e /dev/block/bootdevice/by-name/boot_a ] \&\& SLOT=_a; [ -z "\$SLOT" ] \&\& abort "Unable to determine active slot. Aborting...";|' tools/ak3-core.sh
-          zip -r9 ../Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip * -x .git README.md *placeholder
+          zip -r9 ../Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip * -x .git README.md *placeholder
           cd ..
 
           # 2. Repack do boot.img (tapas/topaz) usando magiskboot local da raiz do repositorio
@@ -338,7 +194,7 @@ jobs:
             chmod +x ./magiskboot
             ./magiskboot unpack boot.img
             cp "../$KERNEL_IMAGE" kernel
-            ./magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-SUSFS-boot.img
+            ./magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-Clang24-boot.img
             cd ..
           fi
 
@@ -349,12 +205,6 @@ jobs:
             curl -fsSL -o "KernelSU-${KSU_TAG}-Official.apk" "$KSU_APK_URL"
           fi
 
-          # 4. Download Modulo ReSuSFS
-          RESUSFS_URL=$(curl -fsSL "https://api.github.com/repos/ahmed-alnassif/ReSuSFS/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".zip")) | .browser_download_url' | head -n 1)
-          if [ -n "$RESUSFS_URL" ] && [ "$RESUSFS_URL" != "null" ]; then
-            curl -fsSL -o "ReSuSFS-latest.zip" "$RESUSFS_URL"
-          fi
-
           rm -rf gki_kernel
 
       - name: Upload Artifacts (Backup)
@@ -362,44 +212,39 @@ jobs:
         with:
           name: Zeus-Kernel-Build-${{ github.run_number }}
           path: |
-            Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip
-            Zeus-Kernel-Official-KSU-SUSFS-boot.img
+            Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip
+            Zeus-Kernel-Official-KSU-Clang24-boot.img
             KernelSU-*.apk
-            ReSuSFS-latest.zip
           if-no-files-found: ignore
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: zeus-ksu-susfs-${{ github.run_number }}
-          name: Zeus Kernel GKI 5.15 | Official KSU + SUSFS + Ptrace (Build #${{ github.run_number }})
+          tag_name: zeus-ksu-clang24-${{ github.run_number }}
+          name: Zeus Kernel GKI 5.15 | Clang 24 + Official KSU (Build #${{ github.run_number }})
           body: |
-            ⚡ **Zeus Kernel | GKI 5.15** ⚡
+            ⚡ **Zeus Kernel | GKI 5.15 (Clang 24 Upstream)** ⚡
             📱 **Devices:**
             • Redmi Note 12 4G (`tapas` / `topaz`)
             • Redmi Note 13 4G (`sapphire` / `sapphiren`) — *AnyKernel3 only*
-            🐧 **Base:** Linux 5.15.223 (AOSP Android 13 GKI)
+            🐧 **Base:** Linux 5.15 (AOSP Android 13 GKI)
 
             ✨ **Build Highlights:**
-            • 🛡️ **Official Stable KernelSU** natively integrated
-            • 🥷 **SUSFS v2.4.0 Built-in (GKI)** — kernel-level hiding with symbol hiding enabled (ready for **ReSuSFS**)
-            • 🔒 **Ptrace Leak Fix** applied for maximum protection against detections
-            • 🧩 **KPM Support** via KPatch-Next Module
-            • 🚀 **Full LTO (Clang/LLVM)** for maximum smoothness and responsiveness
+            • 🛡️ **Official Stable KernelSU** natively integrated (latest release)
+            • 🔧 **Clang 24 Upstream + Full LTO** for maximum smoothness and responsiveness
             • 🔋 **Battery & Efficiency:** HZ 250, Schedutil with Energy Model (EAS), UCLAMP, and zero debug overhead
             • 🧠 **Memory & Heavy Gaming:** ZRAM with default LZ4 (low latency), and proactive memory compaction
-            • 🌐 **Network & Stable Ping:** TCP BBR + CAKE / `fq_codel` + native WireGuard
-            • 💾 **Storage & OTG:** IO_URING, F2FS compression, FUSE-BPF, and native exFAT / NTFS3 / CIFS support
+            • 🌐 **Network & Stable Ping:** `fq_codel` + native WireGuard
+            • 💾 **Storage & OTG:** IO_URING, F2FS compression, FUSE-BPF, and native exFAT support
 
             📦 **Installation:**
-            1. Flash `Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip` via Custom Recovery (recommended for all supported devices).
-            2. *(Optional for `tapas`/`topaz` only)*: Flash `Zeus-Kernel-Official-KSU-SUSFS-boot.img` via Fastboot.
-            3. Install the **Official KernelSU** manager and **ReSuSFS** module, then reboot.
+            1. Flash `Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip` via Custom Recovery (recommended for all supported devices).
+            2. *(Optional for `tapas`/`topaz` only)*: Flash `Zeus-Kernel-Official-KSU-Clang24-boot.img` via Fastboot.
+            3. Install the **Official KernelSU** manager and reboot.
           files: |
-            Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip
-            Zeus-Kernel-Official-KSU-SUSFS-boot.img
+            Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip
+            Zeus-Kernel-Official-KSU-Clang24-boot.img
             KernelSU-*.apk
-            ReSuSFS-latest.zip
 
       - name: Cleanup Swap Before Runner Exit
         if: always()
