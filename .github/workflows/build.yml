@@ -1,227 +1,154 @@
-name: Build Zeus Kernel GKI 5.15 (Clang 24 + Official KSU)
+name: Build GKI 5.15 Kernel (Clang 24 + KSU)
 
 on:
   workflow_dispatch:
-
-permissions:
-  contents: write
+  push:
+    branches:
+      - main
 
 jobs:
-  build:
+  build-kernel:
+    name: Build GKI 5.15 Kernel
     runs-on: ubuntu-22.04
-    env:
-      TZ: America/Sao_Paulo
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Free Disk Space and Setup Swap 22GB
+      - name: Maximize Build Space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /usr/local/share/powershell /usr/share/swift /usr/share/miniconda /opt/az /usr/share/sbt /usr/share/gradle
-          sudo swapoff -a || true
-          sudo rm -f /swapfile
-          sudo fallocate -l 22G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
           df -h
 
       - name: Setup Build Environment and Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache automake flex lzop bison gperf build-essential zip curl zlib1g-dev g++-multilib libxml2-utils bzip2 libbz2-dev libbz2-1.0 squashfs-tools pngcrush schedtool dpkg-dev liblz4-tool make optipng maven libssl-dev pwgen libswitch-perl policycoreutils minicom libxml-sax-base-perl libxml-simple-perl bc libc6-dev-i386 lib32ncurses5-dev x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev xsltproc unzip python3 python3-pip jq cpio
+          sudo apt-get install -y bc bison build-essential ccache curl flex git gnupg gperf imagemagick libelf-dev libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python3-pip python-is-python3 cpio device-tree-compiler lz4 wget jq ca-certificates lsb-release software-properties-common
 
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ${{ runner.os }}-ccache-zeus-gki-clang24-ksu-${{ github.run_id }}
+          key: ccache-gki-clang24-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-ccache-zeus-gki-clang24-ksu-
+            ccache-gki-clang24-
 
       - name: Sync AOSP Common Kernel 5.15 Base
         run: |
-          mkdir -p $GITHUB_WORKSPACE/gki_kernel && cd $GITHUB_WORKSPACE/gki_kernel
-          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o repo
-          chmod a+x repo
-          ./repo init --depth=1 -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15
-          ./repo sync -c -j$(nproc --all) --no-tags --no-clone-bundle --optimized-fetch --prune
-          rm -rf .repo
+          mkdir -p ~/.bin
+          curl https://storage.googleapis.com/git-repo-downloads/repo > ~/.bin/repo
+          chmod a+rx ~/.bin/repo
+          export PATH="${HOME}/.bin:${PATH}"
+          git config --global user.name "Builder"
+          git config --global user.email "builder@localhost"
+          mkdir -p gki_kernel
+          cd gki_kernel
+          repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
+          repo sync -c -j$(nproc) --no-tags --no-clone-bundle
 
       - name: Setup Clang 24 Upstream
         run: |
-          set -euo pipefail
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/apt.llvm.org.gpg
-          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy main" | sudo tee /etc/apt/sources.list.d/llvm24.list
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy main" | sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update
           sudo apt-get install -y clang-24 lld-24 llvm-24
           /usr/lib/llvm-24/bin/clang --version
-          CLANG_R_DIR=$(find "$GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86" -maxdepth 1 -type d -name "clang-r*" | head -n 1)
-          echo "Substituindo binarios em $CLANG_R_DIR pelo Clang 24..."
-          rm -rf "${CLANG_R_DIR}/bin/"* "${CLANG_R_DIR}/lib/"*
-          ln -sf /usr/lib/llvm-24/bin/* "${CLANG_R_DIR}/bin/"
-          cp -rn /usr/lib/llvm-24/lib/* "${CLANG_R_DIR}/lib/" 2>/dev/null || true
-          "${CLANG_R_DIR}/bin/clang" --version
+          CLANG_DIR=$(ls -d gki_kernel/prebuilts/clang/host/linux-x86/clang-r* | head -n 1)
+          echo "Substituindo binarios em ${CLANG_DIR}"
+          rm -rf "${CLANG_DIR}/bin/"*
+          ln -sf /usr/lib/llvm-24/bin/* "${CLANG_DIR}/bin/"
+          "${CLANG_DIR}/bin/clang" --version
 
       - name: Inject Latest Official Stable KernelSU
         run: |
-          set -euo pipefail
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | jq -r '.tag_name')"
+          cd gki_kernel/common
+          KSU_TAG=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | jq -r '.tag_name')
+          echo "Injecting Official KernelSU: ${KSU_TAG}"
+          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "${KSU_TAG}"
 
       - name: Generate zchip_optimize.fragment
         run: |
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          printf '%s
-' \
-            '# 1. KERNELSU OFICIAL ESTAVEL' \
-            'CONFIG_KSU=y' \
-            '' \
-            '# 2. IDENTIFICACAO E FULL LTO' \
-            'CONFIG_LOCALVERSION=""' \
-            'CONFIG_LOCALVERSION_AUTO=n' \
-            'CONFIG_LTO_CLANG_FULL=y' \
-            'CONFIG_LTO_CLANG_THIN=n' \
-            '' \
-            '# 3. CPU, AGENDADOR E BATERIA (HZ 250 + EAS + ZERO DEBUG)' \
-            'CONFIG_HZ_250=y' \
-            'CONFIG_HZ=250' \
-            'CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y' \
-            'CONFIG_ENERGY_MODEL=y' \
-            'CONFIG_UCLAMP_TASK=y' \
-            'CONFIG_UCLAMP_TASK_GROUP=y' \
-            'CONFIG_DEBUG_KERNEL=n' \
-            '' \
-            '# 4. MEMORIA E ZRAM LZ4' \
-            'CONFIG_CRYPTO_LZ4=y' \
-            'CONFIG_COMPACTION=y' \
-            '' \
-            '# 5. REDE E ESTABILIDADE DE PING' \
-            'CONFIG_NET_SCH_FQ_CODEL=y' \
-            'CONFIG_WIREGUARD=y' \
-            '' \
-            '# 6. ARMAZENAMENTO E OTG (F2FS + EXFAT)' \
-            'CONFIG_IO_URING=y' \
-            'CONFIG_F2FS_FS_COMPRESSION=y' \
-            'CONFIG_FUSE_BPF=y' \
-            'CONFIG_EXFAT_FS=y' \
-            '' \
-            '# 7. SEGURANCA' \
-            'CONFIG_SECCOMP=y' > arch/arm64/configs/zchip_optimize.fragment
-
-          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
-          chmod +x scripts/setlocalversion
-          echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
+          cd gki_kernel/common
+          printf "CONFIG_LOCALVERSION="-Zeus-Kernel"\n" > arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_LOCALVERSION_AUTO=n\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_KSU=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_LTO_CLANG_FULL=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_LTO_CLANG_THIN=n\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_HZ_250=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_HZ=250\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_UCLAMP_TASK=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_UCLAMP_TASK_GROUP=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_ZRAM_DEF_COMP_LZ4=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_DEFAULT_FQ_CODEL=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_WIREGUARD=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_F2FS_FS=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_EXFAT_FS=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_SECCOMP=y\n" >> arch/arm64/configs/zchip_optimize.fragment
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
-          cd $GITHUB_WORKSPACE/gki_kernel
-          export CCACHE_DIR=~/.ccache
-          export CCACHE_MAXSIZE=5G
-          ccache -z
-          mkdir -p out
-          cp common/arch/arm64/configs/gki_defconfig out/.config 2>/dev/null || true
-          if [ -f common/scripts/kconfig/merge_config.sh ]; then
-            ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
-          fi
+          cd gki_kernel
+          export PATH="${HOME}/.bin:${PATH}"
+          export USE_CCACHE=1
+          export CCACHE_DIR="${HOME}/.ccache"
+          ccache -M 10G
           GCC_LIB_DIR=$(dirname $(gcc -print-libgcc-file-name))
-          export HOSTLDFLAGS="-L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu -Wl,--allow-shlib-undefined -Wl,-rpath,${GCC_LIB_DIR}"
+          export HOSTLDFLAGS="-L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu -Wl,-rpath,${GCC_LIB_DIR} -Wl,--allow-shlib-undefined"
           export LIBRARY_PATH="${GCC_LIB_DIR}:/usr/lib/x86_64-linux-gnu:${LIBRARY_PATH:-}"
-          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 KCFLAGS="-Wno-error" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
-          ccache -s
+          BUILD_CONFIG=common/build.config.gki.aarch64 FRAGMENT_CONFIG="zchip_optimize.fragment" KCFLAGS="-Wno-error" LTO=full build/build.sh
 
-      - name: Package AnyKernel3, Stock Repack & Official KSU APK
+      - name: Package AnyKernel3, Stock Repack, Official KSU APK
         run: |
-          set -euo pipefail
-          cd $GITHUB_WORKSPACE
-
-          KERNEL_IMAGE=$(find gki_kernel/out -type f -name "Image" | head -n 1)
-          if [ -z "$KERNEL_IMAGE" ] || [ ! -f "$KERNEL_IMAGE" ]; then
-            echo "ERRO: Arquivo Image nao encontrado em gki_kernel/out!"
-            find gki_kernel/out -maxdepth 4
+          mkdir -p out_release
+          IMAGE_PATH=$(find gki_kernel/out -name "Image" | head -n 1)
+          if [ -z "$IMAGE_PATH" ]; then
+            echo "ERROR: Kernel Image not found!"
             exit 1
           fi
-          echo "Kernel Image encontrado em: $KERNEL_IMAGE"
+          cp "$IMAGE_PATH" out_release/Image
 
-          if [ ! -f "AnyKernel3.zip" ]; then
-            echo "ERRO: Arquivo AnyKernel3.zip nao encontrado na raiz do repositorio!"
-            exit 1
-          fi
-          unzip -q AnyKernel3.zip
-          mv AnyKernel3-master AnyKernel3
-          cp "$KERNEL_IMAGE" AnyKernel3/Image
-          cd AnyKernel3
+          mkdir -p ak3_work
+          unzip -q AnyKernel3.zip -d ak3_work
+          cp out_release/Image ak3_work/Image
+          cd ak3_work
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1;/g' anykernel.sh
           sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|g' anykernel.sh
-          sed -i 's/dump_boot;/split_boot;/g' anykernel.sh
-          sed -i 's/write_boot;/flash_boot;/g' anykernel.sh
-          sed -i 's/device.name1=.*/device.name1=tapas/g' anykernel.sh
-          sed -i 's/device.name2=.*/device.name2=topaz/g' anykernel.sh
-          sed -i 's/device.name3=.*/device.name3=sapphire/g' anykernel.sh
-          sed -i 's/device.name4=.*/device.name4=sapphiren/g' anykernel.sh
-          sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Clang 24 + Official KSU)/g' anykernel.sh
-          [ -f tools/ak3-core.sh ] && sed -i 's|abort "Unable to determine active slot. Aborting...";|[ -z "\$SLOT" ] \&\& SLOT=\$(bootctl get-current-slot 2>/dev/null); case \$SLOT in 0) SLOT=_a;; 1) SLOT=_b;; esac; [ -z "\$SLOT" ] \&\& [ -e /dev/block/bootdevice/by-name/boot_a ] \&\& SLOT=_a; [ -z "\$SLOT" ] \&\& abort "Unable to determine active slot. Aborting...";|' tools/ak3-core.sh
-          zip -r9 ../Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip * -x .git README.md *placeholder
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/g' anykernel.sh
+          sed -i 's/RAMDISK_COMPRESSION=.*/RAMDISK_COMPRESSION=auto;/g' anykernel.sh
+          sed -i 's/PATCH_VBMETA_FLAG=.*/PATCH_VBMETA_FLAG=auto;/g' anykernel.sh
+          zip -r9 ../out_release/Zeus-Kernel-GKI-Clang24-KSU-Anykernel.zip * -x .git README.md *placeholder
           cd ..
 
-          if [ -f "boot.zip" ]; then
-            if [ ! -f "magiskboot" ]; then
-              echo "ERRO: Arquivo magiskboot nao encontrado na raiz do repositorio!"
-              exit 1
-            fi
-            mkdir -p repack_work && cd repack_work
-            unzip -q ../boot.zip
-            cp ../magiskboot ./magiskboot
-            chmod +x ./magiskboot
-            ./magiskboot unpack boot.img
-            cp "../$KERNEL_IMAGE" kernel
-            ./magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-Clang24-boot.img
-            cd ..
-          fi
+          mkdir -p boot_work
+          unzip -q boot.zip -d boot_work
+          STOCK_BOOT=$(find boot_work -name "boot.img" | head -n 1)
+          cp "$STOCK_BOOT" boot_work/work_boot.img
+          chmod +x magiskboot
+          cd boot_work
+          ../magiskboot unpack work_boot.img
+          cp ../out_release/Image kernel
+          ../magiskboot repack work_boot.img ../out_release/Zeus-Kernel-GKI-Clang24-KSU-boot.img
+          cd ..
 
-          KSU_TAG=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
-          KSU_APK_URL=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          KSU_APK_URL=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           if [ -n "$KSU_APK_URL" ] && [ "$KSU_APK_URL" != "null" ]; then
-            curl -fsSL -o "KernelSU-${KSU_TAG}-Official.apk" "$KSU_APK_URL"
+            curl -L "$KSU_APK_URL" -o out_release/KernelSU_Official.apk
           fi
-
-          rm -rf gki_kernel
 
       - name: Upload Artifacts (Backup)
         uses: actions/upload-artifact@v4
         with:
-          name: Zeus-Kernel-Clang24-Build-${{ github.run_number }}
-          path: |
-            Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip
-            Zeus-Kernel-Official-KSU-Clang24-boot.img
-            KernelSU-*.apk
-          if-no-files-found: ignore
+          name: Zeus-Kernel-GKI-Clang24-KSU
+          path: out_release/*
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: zeus-clang24-ksu-${{ github.run_number }}
-          name: Zeus Kernel GKI 5.15 | Clang 24 + Official KSU (Build #${{ github.run_number }})
-          body: |
-            ⚡ **Zeus Kernel | GKI 5.15 (Clang 24 Upstream)** ⚡
-            📱 **Devices:**
-            • Redmi Note 12 4G (`tapas` / `topaz`)
-            • Redmi Note 13 4G (`sapphire` / `sapphiren`) — *AnyKernel3 only*
-            🐧 **Base:** Linux 5.15.223 (AOSP Android 13 GKI)
+          tag_name: v1.0-clang24-${{ github.run_number }}
+          name: Zeus Kernel GKI 5.15 (Clang 24 + Official KSU) #${{ github.run_number }}
+          files: out_release/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-            ✨ **Build Highlights:**
-            • 🔥 **Compiled with Clang 24 Upstream** + Full LTO
-            • 🛡️ **Official Stable KernelSU** natively integrated
-            • 🔋 **Battery & Efficiency:** HZ 250, Schedutil with Energy Model (EAS), UCLAMP, and zero debug overhead
-          files: |
-            Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip
-            Zeus-Kernel-Official-KSU-Clang24-boot.img
-            KernelSU-*.apk
-
-      - name: Cleanup Swap Before Runner Exit
-        if: always()
-        run: |
-          sudo swapoff -a || true
-          sudo rm -f /swapfile
