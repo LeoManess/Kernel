@@ -251,7 +251,9 @@ jobs:
           sudo mkdir -p /usr/lib/llvm-24/bin /usr/local/bin
           for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip llvm-as; do
             if [ -x "$LLVM_BIN/$tool" ]; then
-              sudo ln -sf "$LLVM_BIN/$tool" "/usr/lib/llvm-24/bin/$tool"
+              if [ "$(readlink -f "$LLVM_BIN/$tool")" != "$(readlink -f "/usr/lib/llvm-24/bin/$tool" 2>/dev/null || true)" ]; then
+                sudo ln -sf "$LLVM_BIN/$tool" "/usr/lib/llvm-24/bin/$tool"
+              fi
               sudo ln -sf "$LLVM_BIN/$tool" "/usr/local/bin/$tool"
             fi
           done
