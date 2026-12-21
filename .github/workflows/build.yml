@@ -30,15 +30,15 @@ jobs:
       - name: Setup Build Environment and Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache automake flex lzop bison gperf build-essential zip curl zlib1g-dev g++-multilib libxml2-utils bzip2 libbz2-dev libbz2-1.0 squashfs-tools pngcrush schedtool dpkg-dev liblz4-tool make optipng maven libssl-dev pwgen libswitch-perl policycoreutils minicom libxml-sax-base-perl libxml-simple-perl bc libc6-dev-i386 lib32ncurses5-dev x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev xsltproc unzip python3 python3-pip jq cpio gnupg software-properties-common
+          sudo apt-get install -y git ccache automake flex lzop bison gperf build-essential zip curl zlib1g-dev g++-multilib libxml2-utils bzip2 libbz2-dev libbz2-1.0 squashfs-tools pngcrush schedtool dpkg-dev liblz4-tool make optipng maven libssl-dev pwgen libswitch-perl policycoreutils minicom libxml-sax-base-perl libxml-simple-perl bc libc6-dev-i386 lib32ncurses5-dev x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev xsltproc unzip python3 python3-pip jq cpio lsb-release wget software-properties-common gnupg
 
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ${{ runner.os }}-ccache-zeus-gki-clang24-ksu-susfs-${{ github.run_id }}
+          key: ${{ runner.os }}-ccache-zeus-gki-clang24-full-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-ccache-zeus-gki-clang24-ksu-susfs-
+            ${{ runner.os }}-ccache-zeus-gki-clang24-full-
 
       - name: Sync AOSP Common Kernel 5.15 Base
         run: |
@@ -53,22 +53,33 @@ jobs:
         run: |
           set -euo pipefail
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-          sudo add-apt-repository -y "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy main"
+          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy main" | sudo tee /etc/apt/sources.list.d/llvm24.list >/dev/null
           sudo apt-get update
           sudo apt-get install -y clang-24 lld-24 llvm-24 libclang-rt-24-dev
+
           CLANG_DIR=$(find $GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86 -maxdepth 1 -type d -name "clang-r*" | head -n 1)
-          rm -rf "$CLANG_DIR/bin"/*
-          for tool in /usr/lib/llvm-24/bin/*; do
-            ln -sf "$tool" "$CLANG_DIR/bin/$(basename "$tool")"
-          done
-          ln -sf /usr/lib/llvm-24/lib "$CLANG_DIR/lib24" || true
-          "$CLANG_DIR/bin/clang" --version
+          if [ -n "$CLANG_DIR" ] && [ -d "$CLANG_DIR/bin" ]; then
+            rm -rf "$CLANG_DIR/bin/"*
+            for tool in /usr/lib/llvm-24/bin/*; do
+              ln -sf "$tool" "$CLANG_DIR/bin/$(basename "$tool")"
+            done
+            ln -sf /usr/lib/llvm-24/bin/clang-24 "$CLANG_DIR/bin/clang"
+            ln -sf /usr/lib/llvm-24/bin/clang++ "$CLANG_DIR/bin/clang++"
+            ln -sf /usr/lib/llvm-24/bin/ld.lld "$CLANG_DIR/bin/ld.lld"
+            if [ -d "/usr/lib/llvm-24/lib/clang" ]; then
+              rm -rf "$CLANG_DIR/lib/clang" "$CLANG_DIR/lib64/clang" 2>/dev/null || true
+              mkdir -p "$CLANG_DIR/lib" "$CLANG_DIR/lib64"
+              cp -r /usr/lib/llvm-24/lib/clang/* "$CLANG_DIR/lib/" 2>/dev/null || true
+              cp -r /usr/lib/llvm-24/lib/clang/* "$CLANG_DIR/lib64/" 2>/dev/null || true
+            fi
+            "$CLANG_DIR/bin/clang" --version
+          fi
 
       - name: Inject Latest Official Stable KernelSU
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | jq -r '.tag_name')"
+          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | jq -r '.tag_name')" 
 
       - name: Inject SUSFS with WildKernels 5.15 Fixes
         run: |
@@ -84,23 +95,72 @@ jobs:
           cd gki_kernel/common
 
           if ! grep -q 'i_user_ns' include/linux/fs.h; then
-            python3 -c 'import re; p="fs/susfs.c"; c=open(p).read(); c=re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", c); open(p,"w").write(c)'
+            python3 -c '
+          import re
+          with open("fs/susfs.c", "r") as f:
+              content = f.read()
+          content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
+          with open("fs/susfs.c", "w") as f:
+              f.write(content)
+          '
           fi
 
           patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch || true
 
           if [ -f "fs/stat.c.rej" ]; then
-            python3 -c 'import re; rej=open("fs/stat.c.rej").read(); added=[l[1:] for l in rej.splitlines() if l.startswith("+") and not l.startswith("+++")]; stat=open("fs/stat.c").read(); m=re.search(r"(error\s*=\s*vfs_statx\s*\([^;]+;\s*\n)", stat); stat=stat[:m.end()]+"\n".join(added)+"\n"+stat[m.end():] if (m and added) else stat; open("fs/stat.c","w").write(stat)'
-            grep -q "susfs" fs/stat.c
+            python3 -c '
+          with open("fs/stat.c.rej", "r") as f:
+              rej = f.read()
+          added = [line[1:] for line in rej.splitlines() if line.startswith("+") and not line.startswith("+++")]
+          with open("fs/stat.c", "r") as f:
+              src = f.read()
+          target = "error = vfs_statx(dfd, filename, flags, &stat, request_mask);"
+          if target in src and added:
+              src = src.replace(target, target + "\n" + "\n".join(added), 1)
+              with open("fs/stat.c", "w") as f:
+                  f.write(src)
+          assert "susfs" in open("fs/stat.c").read(), "Falha ao injetar SUSFS em fs/stat.c"
+          '
             rm -f fs/stat.c.rej
           fi
 
-          python3 -c 'import re; p="fs/exec.c"; c=open(p).read(); c=re.sub(r"^.*ksu_(setup_preinit_file|preinit_handle_post_execveat).*\n", "", c, flags=re.M); open(p,"w").write(c)'
+          python3 -c '
+          import re
+          with open("fs/exec.c", "r") as f:
+              c = f.read()
+          c = re.sub(r"extern\s+[^;]*ksu_(setup_preinit_file|preinit_handle_post_execveat)[^;]*;\n?", "", c)
+          c = re.sub(r"\bksu_setup_preinit_file\s*\([^;]*\)", "((void)0)", c)
+          c = re.sub(r"\bksu_preinit_handle_post_execveat\s*\([^;]*\)", "((void)0)", c)
+          with open("fs/exec.c", "w") as f:
+              f.write(c)
+          '
 
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          python3 -c 'import re; p="kernel/policy/app_profile.c"; c=open(p).read(); h="#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"; c=(h+c) if "susfs_def.h" not in c else c; c=c.replace("void ksu_seccomp_allow_cache","extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache",1) if "susfs_is_current_ksu_domain" not in c else c; c=re.sub(r"\bp->","current->",c); c=re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)","struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)",c); c=re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n","",c,flags=re.M); open(p,"w").write(c)'
-          python3 -c 'import re; p="kernel/hook/setuid_hook.c"; s=open(p).read(); h="#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"; s=(h+s) if "susfs_def.h" not in s else s; s=re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n","",s,flags=re.M); open(p,"w").write(s)'
+          python3 -c '
+          import re
+          with open("kernel/policy/app_profile.c", "r") as f:
+              c = f.read()
+          headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          if "susfs_def.h" not in c:
+              c = headers + c
+          if "susfs_is_current_ksu_domain" not in c:
+              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
+          c = re.sub(r"\bp->", "current->", c)
+          c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
+          c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
+          with open("kernel/policy/app_profile.c", "w") as f:
+              f.write(c)
+
+          with open("kernel/hook/setuid_hook.c", "r") as f:
+              s = f.read()
+          s_headers = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          if "susfs_def.h" not in s:
+              s = s_headers + s
+          s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", s, flags=re.M)
+          with open("kernel/hook/setuid_hook.c", "w") as f:
+              f.write(s)
+          '
           find . -name '*.rej' -delete
 
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -109,7 +169,7 @@ jobs:
             echo "ERRO CRITICO: SUSFS patch deixou rejeicao em $REJ"
             exit 1
           fi
-          echo "SUSFS injetado com sucesso sem rejeicoes!"
+          echo "SUSFS injetado com sucesso sem rejeicoes!" 
 
       - name: Inject NoMount Built-in & Unicode Bypass Fix
         run: |
@@ -131,7 +191,7 @@ jobs:
             echo "ERRO CRITICO: Patch deixou rejeicao em $REJ"
             exit 1
           fi
-          echo "NoMount e Unicode Fix aplicados com sucesso!"
+          echo "NoMount e Unicode Fix aplicados com sucesso!" 
 
       - name: Apply GKI 5.15 Ptrace Leak Fix (Local)
         run: |
@@ -147,7 +207,7 @@ jobs:
             echo "ERRO CRITICO: Ptrace patch deixou rejeicao em $REJ"
             exit 1
           fi
-          echo "Ptrace Leak Fix aplicado com sucesso!"
+          echo "Ptrace Leak Fix aplicado com sucesso!" 
 
       - name: Inject Baseband-Guard (BBG) Security LSM
         run: |
@@ -160,6 +220,7 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
           printf '%s\n' \
+            '# 1. KERNELSU OFICIAL ESTAVEL + SUSFS + NOMOUNT' \
             'CONFIG_KSU=y' \
             'CONFIG_KSU_SUSFS=y' \
             'CONFIG_KSU_SUSFS_SUS_PATH=y' \
@@ -173,10 +234,12 @@ jobs:
             'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y' \
             'CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y' \
             'CONFIG_NOMOUNT=y' \
+            '# 2. IDENTIFICACAO E FULL LTO' \
             'CONFIG_LOCALVERSION=""' \
             'CONFIG_LOCALVERSION_AUTO=n' \
             'CONFIG_LTO_CLANG_FULL=y' \
             'CONFIG_LTO_CLANG_THIN=n' \
+            '# 3. CPU, AGENDADOR E BATERIA (HZ 250 + EAS + ZERO DEBUG)' \
             'CONFIG_HZ_250=y' \
             'CONFIG_HZ=250' \
             'CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y' \
@@ -184,25 +247,27 @@ jobs:
             'CONFIG_UCLAMP_TASK=y' \
             'CONFIG_UCLAMP_TASK_GROUP=y' \
             'CONFIG_DEBUG_KERNEL=n' \
-            'CONFIG_UAPI_HEADER_TEST=n' \
-            'CONFIG_HEADERS_INSTALL=n' \
+            '# 4. MEMORIA, ZRAM LZ4 E COMPACTION' \
             'CONFIG_CRYPTO_LZ4=y' \
             'CONFIG_ZSMALLOC=y' \
             'CONFIG_COMPACTION=y' \
+            '# 5. REDE E ESTABILIDADE DE PING (FQ_CODEL + WIREGUARD)' \
             'CONFIG_NET_SCH_FQ_CODEL=y' \
             'CONFIG_WIREGUARD=y' \
+            '# 6. ARMAZENAMENTO E OTG (F2FS + EXFAT)' \
             'CONFIG_IO_URING=y' \
             'CONFIG_F2FS_FS_COMPRESSION=y' \
             'CONFIG_FUSE_BPF=y' \
             'CONFIG_EXFAT_FS=y' \
+            '# 7. SEGURANCA E UAPI' \
             'CONFIG_SECCOMP=y' \
-            'CONFIG_BBG=y' > arch/arm64/configs/zchip_optimize.fragment
+            'CONFIG_BBG=y' \
+            'CONFIG_UAPI_HEADER_TEST=n' \
+            'CONFIG_HEADERS_INSTALL=n' > arch/arm64/configs/zchip_optimize.fragment
 
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
-          sed -i 's/check_defconfig/true/g' build.config.gki* || true
-          sed -i 's/CONFIG_UAPI_HEADER_TEST=y/# CONFIG_UAPI_HEADER_TEST is not set/g' arch/arm64/configs/gki_defconfig || true
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -210,15 +275,36 @@ jobs:
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
+
           GCC_LIB_DIR=$(dirname $(gcc -print-libgcc-file-name))
-          sed -i 's|--sysroot=${ROOT_DIR}/build/kernel/build-tools/sysroot|--sysroot=/|g' build/kernel/_setup_env.sh
-          sed -i "s|--no-allow-shlib-undefined|--allow-shlib-undefined --rtlib=libgcc -L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu|g" build/kernel/_setup_env.sh
+          if [ -f build/kernel/_setup_env.sh ]; then
+            sed -i 's|--no-allow-shlib-undefined|--allow-shlib-undefined|g' build/kernel/_setup_env.sh
+            sed -i 's|--sysroot=${ROOT_DIR}/build/kernel/build-tools/sysroot|--sysroot=/|g' build/kernel/_setup_env.sh
+          fi
+          sed -i 's/check_defconfig//g' common/build.config.gki* 2>/dev/null || true
+          sed -i 's/KMI_SYMBOL_LIST_STRICT_MODE=1/KMI_SYMBOL_LIST_STRICT_MODE=0/g' common/build.config.gki* 2>/dev/null || true
+          sed -i 's/TRIM_NONLISTED_KMI=1/TRIM_NONLISTED_KMI=0/g' common/build.config.gki* 2>/dev/null || true
+
+          sed -i 's/CONFIG_UAPI_HEADER_TEST=y/# CONFIG_UAPI_HEADER_TEST is not set/g' common/arch/arm64/configs/gki_defconfig 2>/dev/null || true
+          echo "# CONFIG_UAPI_HEADER_TEST is not set" >> common/arch/arm64/configs/gki_defconfig
+          echo "# CONFIG_HEADERS_INSTALL is not set" >> common/arch/arm64/configs/gki_defconfig
+
+          export HOSTCFLAGS="--sysroot=/ -I/usr/include -I/usr/include/x86_64-linux-gnu"
+          export HOSTLDFLAGS="--sysroot=/ --rtlib=libgcc -L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu -Wl,-rpath,${GCC_LIB_DIR} -Wl,--allow-shlib-undefined"
+          export LIBRARY_PATH="${GCC_LIB_DIR}:/usr/lib/x86_64-linux-gnu:${LIBRARY_PATH:-}"
+          export KCFLAGS="-Wno-error"
+
           mkdir -p out
           cp common/arch/arm64/configs/gki_defconfig out/.config 2>/dev/null || true
           if [ -f common/scripts/kconfig/merge_config.sh ]; then
             ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
           fi
-          SKIP_DEFCONFIG_CHECK=1 KMI_SYMBOL_LIST_STRICT_MODE=0 TRIM_NONLISTED_KMI=0 KCFLAGS="-Wno-error" FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+
+          if ! SKIP_DEFCONFIG_CHECK=1 KMI_SYMBOL_LIST_STRICT_MODE=0 TRIM_NONLISTED_KMI=0 FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all); then
+            echo "=== FALHA DETECTADA: EXECUTANDO -j1 PARA EXIBIR O ERRO EXATO ==="
+            SKIP_DEFCONFIG_CHECK=1 KMI_SYMBOL_LIST_STRICT_MODE=0 TRIM_NONLISTED_KMI=0 FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j1
+            exit 1
+          fi
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
@@ -301,7 +387,18 @@ jobs:
           tag_name: zeus-ksu-susfs-${{ github.run_number }}
           name: Zeus Kernel GKI 5.15 | Clang 24 + Official KSU + SUSFS + Ptrace (Build #${{ github.run_number }})
           body: |
-            Zeus Kernel GKI 5.15 (Clang 24 Upstream + Official KSU + SUSFS v2.4.0 + NoMount + Ptrace Fix + Baseband-Guard)
+            ⚡ **Zeus Kernel | GKI 5.15 (Ubuntu Clang 24)** ⚡
+            📱 **Devices:**
+            • Redmi Note 12 4G (`tapas` / `topaz`)
+            • Redmi Note 13 4G (`sapphire` / `sapphiren`) — *AnyKernel3 only*
+            🐧 **Base:** Linux 5.15.227 (AOSP Android 13 GKI)
+
+            ✨ **Build Highlights:**
+            • 🛡️ **Official Stable KernelSU** natively integrated
+            • 🥷 **SUSFS v2.4.0 Built-in (GKI)** — kernel-level hiding with symbol hiding enabled (ready for **ReSuSFS**)
+            • 🧩 **NoMount Built-in + Unicode Bypass Fix**
+            • 🔒 **Ptrace Leak Fix** & **Baseband-Guard (BBG LSM)**
+            • 🚀 **Full LTO (Ubuntu Clang 24.0.0)** for maximum smoothness and responsiveness
           files: |
             Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip
             Zeus-Kernel-Official-KSU-SUSFS-boot.img
