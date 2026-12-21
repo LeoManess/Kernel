@@ -198,8 +198,6 @@ jobs:
           CONFIG_DEBUG_KERNEL=n
 
           # 4. MEMORIA, ZRAM LZ4 E M-GLRU
-          CONFIG_LRU_GEN=y
-          CONFIG_LRU_GEN_ENABLED=y
           CONFIG_CRYPTO_LZ4=y
           CONFIG_ZSMALLOC=y
           CONFIG_COMPACTION=y
@@ -222,67 +220,6 @@ jobs:
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
-          printf '\nPOST_DEFCONFIG_CMDS="post_defconfig_mglru"\npost_defconfig_mglru() {\n  if [ -f "${OUT_DIR}/.config" ]; then\n    "${KERNEL_DIR}/scripts/config" --file "${OUT_DIR}/.config" --enable LRU_GEN --enable LRU_GEN_ENABLED\n    make -C "${KERNEL_DIR}" O="${OUT_DIR}" olddefconfig\n  fi\n}\n' >> build.config.gki.aarch64
-
-      - name: Guard M-GLRU sysfs Against SmartCache Zeroing
-        run: |
-          set -euo pipefail
-          python3 -c '
-          from pathlib import Path
-          import re
-
-          p = Path("gki_kernel/common/mm/vmscan.c")
-          if not p.exists():
-              print("AVISO: mm/vmscan.c nao encontrado, pulando guarda sysfs")
-              raise SystemExit(0)
-
-          src = p.read_text(encoding="utf-8")
-          marker = "/* zchip: block init SmartCache zeroing */"
-          if marker in src:
-              print("Guarda ja aplicada")
-              raise SystemExit(0)
-
-          # Procura qualquer funcao store associada ao lru_gen / enabled no vmscan.c
-          patterns = [
-              r"(static\s+ssize_t\s+[a-zA-Z0-9_]*lru_gen[a-zA-Z0-9_]*enabled[a-zA-Z0-9_]*\s*\([^)]*\)\s*\{)",
-              r"(static\s+ssize_t\s+lru_gen_store_enabled\s*\([^)]*\)\s*\{)",
-              r"(static\s+ssize_t\s+lru_gen_enabled_store\s*\([^)]*\)\s*\{)",
-          ]
-          match = None
-          for pat in patterns:
-              m = re.search(pat, src)
-              if m:
-                  match = m
-                  break
-
-          if not match:
-              print("AVISO: Funcao store do lru_gen_enabled nao encontrada em mm/vmscan.c; mantendo compilacao sem guarda")
-              raise SystemExit(0)
-
-          # Tenta descobrir o nome da variavel/estado local do lru_gen no arquivo
-          state_var = None
-          for candidate in ("lru_gen_enabled", "enable_lru_gen", "lru_gen_mask"):
-              if re.search(r"\b" + candidate + r"\b", src):
-                  state_var = candidate
-                  break
-
-          brace_end = match.end()
-          if state_var:
-              guard = (
-                  "\n\t" + marker + "\n"
-                  "\tif (val == 0 && READ_ONCE(" + state_var + "))\n"
-                  "\t\treturn len;\n"
-              )
-          else:
-              guard = (
-                  "\n\t" + marker + "\n"
-                  "\tif (val == 0)\n"
-                  "\t\treturn len;\n"
-              )
-
-          p.write_text(src[:brace_end] + guard + src[brace_end:], encoding="utf-8")
-          print(f"Guarda injetada com sucesso em mm/vmscan.c (funcao: {match.group(0).splitlines()[0]}, state_var: {state_var})")
-          '
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -295,13 +232,8 @@ jobs:
           if [ -f common/scripts/kconfig/merge_config.sh ]; then
             ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
           fi
-          if [ -x common/scripts/config ] && [ -f out/.config ]; then
-            common/scripts/config --file out/.config --enable CONFIG_LRU_GEN --enable CONFIG_LRU_GEN_ENABLED
-          fi
-          grep -E "CONFIG_LRU_GEN" out/.config 2>/dev/null || true
           FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           echo "=== POS-BUILD .config AUDIT ==="
-          find out -name ".config" -exec grep -H -E "CONFIG_LRU_GEN" {} + 2>/dev/null || true
           grep -nE "defconfig|merge_config|savedefconfig|olddefconfig|FRAGMENT_CONFIG" out/.config 2>/dev/null || true
           ccache -s
 
@@ -402,7 +334,7 @@ jobs:
             • 🧩 **KPM Support** via KPatch-Next Module
             • 🚀 **Full LTO (Clang/LLVM)** for maximum smoothness and responsiveness
             • 🔋 **Battery & Efficiency:** HZ 250, Schedutil with Energy Model (EAS), UCLAMP, and zero debug overhead
-            • 🧠 **Memory & Heavy Gaming:** M-GLRU, ZRAM with default LZ4 (low latency), and proactive memory compaction
+            • 🧠 **Memory & Heavy Gaming:** ZRAM with default LZ4 (low latency), and proactive memory compaction
             • 🌐 **Network & Stable Ping:** TCP BBR + CAKE / `fq_codel` + native WireGuard
             • 💾 **Storage & OTG:** IO_URING, F2FS compression, FUSE-BPF, and native exFAT / NTFS3 / CIFS support
 
