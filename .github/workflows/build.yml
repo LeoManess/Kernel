@@ -3,122 +3,119 @@ name: Build GKI 5.15 Kernel (Clang 24 + KSU)
 on:
   workflow_dispatch:
 
-env:
-  KERNEL_NAME: Zeus-Kernel
-  MANIFEST_URL: https://android.googlesource.com/kernel/manifest
-  MANIFEST_BRANCH: common-android13-5.15
-  DEFCONFIG: gki_defconfig
-
 jobs:
   build:
+    name: Build GKI Kernel
     runs-on: ubuntu-22.04
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Build Environment and Dependencies
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y git-core gnupg flex bison build-essential zip curl zlib1g-dev libc6-dev-i386 x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig python3 python-is-python3 ccache bc libssl-dev libelf-dev dwarves zstd lz4 rsync wget lsb-release software-properties-common
+          sudo apt-get update
+          sudo apt-get install -y git-core gnupg flex bison build-essential zip curl zlib1g-dev libc6-dev-i386 lib32ncurses5-dev x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig python3 python3-pip ccache bc libssl-dev libelf-dev dwarves zstd lz4 rsync wget software-properties-common lsb-release
           mkdir -p ~/bin
           curl -s https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
           chmod a+x ~/bin/repo
           echo "$HOME/bin" >> $GITHUB_PATH
-          git config --global user.name "Builder"
-          git config --global user.email "builder@localhost"
-          git config --global color.ui false
 
       - name: Setup Ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: gki-5.15-clang24-${{ github.run_id }}
+          key: gki-clang24-${{ github.run_id }}
           restore-keys: |
-            gki-5.15-clang24-
+            gki-clang24-
+          max-size: 4G
 
       - name: Sync AOSP Common Kernel 5.15 Base
         run: |
           mkdir -p gki_kernel
           cd gki_kernel
-          repo init -u ${{ env.MANIFEST_URL }} -b ${{ env.MANIFEST_BRANCH }} --depth=1
+          git config --global user.name "ZeusBuilder"
+          git config --global user.email "builder@zeuskernel.local"
+          git config --global color.ui false
+          repo init --depth=1 -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15
           repo sync -c -j$(nproc --all) --no-tags --no-clone-bundle --optimized-fetch
 
       - name: Setup Clang 24 Upstream
         run: |
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy main" | sudo tee /etc/apt/sources.list.d/llvm-24.list >/dev/null
-          sudo apt-get update -y
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy main" | sudo tee /etc/apt/sources.list.d/llvm24.list
+          sudo apt-get update
           sudo apt-get install -y clang-24 lld-24 llvm-24
-          CLANG_DIR=$(ls -d gki_kernel/prebuilts/clang/host/linux-x86/clang-r* | head -n 1)
-          echo "=== Substituindo $CLANG_DIR pelo Clang 24 Upstream ==="
-          rm -rf "${CLANG_DIR}/bin" "${CLANG_DIR}/lib"
-          ln -s /usr/lib/llvm-24/bin "${CLANG_DIR}/bin"
-          ln -s /usr/lib/llvm-24/lib "${CLANG_DIR}/lib"
-          "${CLANG_DIR}/bin/clang" --version
+          CLANG_DIR=$(find gki_kernel/prebuilts/clang/host/linux-x86 -maxdepth 1 -type d -name "clang-r*" | head -n 1)
+          echo "=== Substituindo $CLANG_DIR pelo Clang 24 ==="
+          rm -rf "$CLANG_DIR"/*
+          cp -r /usr/lib/llvm-24/* "$CLANG_DIR"/
+          "$CLANG_DIR/bin/clang" --version
 
       - name: Inject Latest Official Stable KernelSU
         run: |
           cd gki_kernel/common
           KSU_TAG=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
-          echo "=== Injetando KernelSU Oficial Estável: ${KSU_TAG} ==="
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
+          echo "=== Injetando KernelSU Oficial: $KSU_TAG ==="
+          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/$KSU_TAG/kernel/setup.sh" | bash -s "$KSU_TAG"
 
       - name: Generate zchip_optimize.fragment
         run: |
           cd gki_kernel/common
-          printf -- "-%s\n" "${{ env.KERNEL_NAME }}" > localversion
-          printf "CONFIG_KSU=y\nCONFIG_LTO_CLANG_FULL=y\nCONFIG_LTO_CLANG_THIN=n\nCONFIG_WERROR=n\n" > arch/arm64/configs/zchip_optimize.fragment
-          cat arch/arm64/configs/zchip_optimize.fragment >> arch/arm64/configs/${{ env.DEFCONFIG }}
+          printf "CONFIG_LOCALVERSION=\"-Zeus-Kernel\"\n" > arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_LOCALVERSION_AUTO=n\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_KSU=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_LTO_CLANG_FULL=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_LTO_CLANG_THIN=n\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_HZ_250=y\n" >> arch/arm64/configs/zchip_optimize.fragment
+          printf "CONFIG_HZ=250\n" >> arch/arm64/configs/zchip_optimize.fragment
+          echo 'FRAGMENT_CONFIG=common/arch/arm64/configs/zchip_optimize.fragment' >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           cd gki_kernel
-          GCC_LIB_DIR=$(dirname $(gcc -print-libgcc-file-name))
-          export HOSTLDFLAGS="-L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu -Wl,-rpath,${GCC_LIB_DIR} -Wl,--allow-shlib-undefined"
-          export LIBRARY_PATH="${GCC_LIB_DIR}:/usr/lib/x86_64-linux-gnu:${LIBRARY_PATH:-}"
+          export CCACHE_DIR=/home/runner/.ccache
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          sed -i 's|--no-allow-shlib-undefined|--allow-shlib-undefined|g' build/kernel/_setup_env.sh
+          sed -i 's|HOSTLDFLAGS="|HOSTLDFLAGS="-L/usr/lib/gcc/x86_64-linux-gnu/11 -L/usr/lib/x86_64-linux-gnu -Wl,--allow-shlib-undefined |g' build/kernel/_setup_env.sh
           export KCFLAGS="-Wno-error"
-          export LTO=full
-          BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          LTO=full BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
 
-      - name: Package AnyKernel3, Stock Repack & Official KSU APK
+      - name: Package AnyKernel3, Stock Repack, Official KSU APK
         run: |
-          mkdir -p release_out
-          IMAGE_PATH=$(find gki_kernel/out -name "Image" | head -n 1)
-          echo "=== Kernel Image encontrada em: ${IMAGE_PATH} ==="
+          WORKSPACE=$(pwd)
+          IMAGE_PATH="$WORKSPACE/gki_kernel/out/android13-5.15/dist/Image"
+          mkdir -p "$WORKSPACE/release_assets"
+          mkdir -p "$WORKSPACE/ak3_work"
+          unzip -q "$WORKSPACE/AnyKernel3.zip" -d "$WORKSPACE/ak3_work"
+          cp "$IMAGE_PATH" "$WORKSPACE/ak3_work/Image"
+          cd "$WORKSPACE/ak3_work"
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/g' anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|g' anykernel.sh
+          sed -i 's/RAMDISK_COMPRESSION=.*/RAMDISK_COMPRESSION=auto;/g' anykernel.sh
+          sed -i 's/PATCH_VBMETA_FLAG=.*/PATCH_VBMETA_FLAG=auto;/g' anykernel.sh
+          zip -r9 "$WORKSPACE/release_assets/Zeus-Kernel-GKI-Clang24-KSU-Anykernel.zip" . -x "*.git*"
+          mkdir -p "$WORKSPACE/boot_work"
+          unzip -q "$WORKSPACE/boot.zip" -d "$WORKSPACE/boot_work"
+          cd "$WORKSPACE/boot_work"
+          chmod +x "$WORKSPACE/magiskboot"
+          "$WORKSPACE/magiskboot" unpack boot.img
+          cp "$IMAGE_PATH" kernel
+          "$WORKSPACE/magiskboot" repack boot.img "$WORKSPACE/release_assets/Zeus-Kernel-GKI-Clang24-KSU-boot.img"
+          KSU_TAG=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+          curl -LSs "https://github.com/tiann/KernelSU/releases/download/$KSU_TAG/KernelSU_${KSU_TAG}_-release.apk" -o "$WORKSPACE/release_assets/KernelSU_${KSU_TAG}_Official.apk" || true
 
-          mkdir -p ak3_work
-          unzip -q AnyKernel3.zip -d ak3_work
-          cp "${IMAGE_PATH}" ak3_work/Image
-          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' ak3_work/anykernel.sh
-          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|g' ak3_work/anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/g' ak3_work/anykernel.sh
-          sed -i 's/RAMDISK_COMPRESSION=.*/RAMDISK_COMPRESSION=auto;/g' ak3_work/anykernel.sh
-          sed -i 's/PATCH_VBMETA_FLAG=.*/PATCH_VBMETA_FLAG=auto;/g' ak3_work/anykernel.sh
-          (cd ak3_work && zip -r9 "../release_out/${{ env.KERNEL_NAME }}-GKI-Clang24-KSU-Anykernel.zip" . -x "*.git*" "README.md" "*placeholder")
-
-          mkdir -p boot_work
-          unzip -q boot.zip -d boot_work
-          STOCK_BOOT=$(find boot_work -name "boot.img" | head -n 1)
-          cp "${STOCK_BOOT}" boot_work/work_boot.img
-          chmod +x magiskboot
-          cp magiskboot boot_work/
-          cp "${IMAGE_PATH}" boot_work/kernel
-          (cd boot_work && ./magiskboot unpack work_boot.img && ./magiskboot repack work_boot.img "../release_out/${{ env.KERNEL_NAME }}-GKI-Clang24-KSU-boot.img")
-
-          KSU_APK_URL=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | grep "browser_download_url.*\.apk" | head -n 1 | cut -d '"' -f 4)
-          if [ -n "${KSU_APK_URL}" ]; then
-            curl -L -o "release_out/KernelSU_Official.apk" "${KSU_APK_URL}"
-          fi
-          ls -lh release_out/
-
-      - name: Upload Artifacts (Backup)
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Zeus-Kernel-GKI-Clang24-KSU
-          path: release_out/*
+          name: Zeus-Kernel-Clang24-KSU
+          path: release_assets/*
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0-clang24-${{ github.run_number }}
-          name: ${{ env.KERNEL_NAME }} GKI 5.15 (Clang 24 + KSU) #${{ github.run_number }}
-          files: release_out/*
+          tag_name: v5.15-clang24-${{ github.run_number }}
+          name: Zeus Kernel GKI 5.15 (Clang 24 + Official KSU) #${{ github.run_number }}
+          files: release_assets/*
+          prerelease: false
