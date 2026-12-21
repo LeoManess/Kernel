@@ -82,23 +82,7 @@ jobs:
       - name: Integrate NoMount Built-in & Unicode Bypass Fix
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          rm -rf /tmp/nomount_src
-          git clone --depth=1 https://github.com/maxsteeel/nomount.git /tmp/nomount_src
-          mkdir -p fs/nomount
-          find /tmp/nomount_src -maxdepth 3 -name "*.c" -exec cp -f {} fs/nomount/ \;
-          find /tmp/nomount_src -maxdepth 3 -name "*.h" -exec cp -f {} include/linux/ \;
-          find /tmp/nomount_src -maxdepth 3 -name "*.h" -exec cp -f {} fs/nomount/ \;
-          if [ ! -f fs/nomount/Makefile ]; then
-            printf 'obj-$(CONFIG_NOMOUNT) += nomount.o\n' > fs/nomount/Makefile
-          fi
-          if [ ! -f fs/nomount/Kconfig ]; then
-            printf 'config NOMOUNT\n\tbool "NoMount Built-in Support"\n\tdefault y\n' > fs/nomount/Kconfig
-          fi
-          grep -q 'nomount' fs/Makefile || echo 'obj-$(CONFIG_NOMOUNT) += nomount/' >> fs/Makefile
-          grep -q 'fs/nomount/Kconfig' fs/Kconfig || sed -i '/endmenu/i source "fs/nomount/Kconfig"' fs/Kconfig
-          for p in /tmp/nomount_src/*.patch /tmp/nomount_src/patches/*.patch; do
-            [ -f "$p" ] && patch -p1 --forward < "$p" || true
-          done
+          curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/master/kernel/setup.sh" | bash
           for up in "$GITHUB_WORKSPACE"/unicode_bypass_fix*.patch; do
             if [ -f "$up" ]; then
               echo "=== Applying Unicode Bypass Fix: $up ==="
