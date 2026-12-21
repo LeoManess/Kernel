@@ -274,17 +274,24 @@ jobs:
           export CC=clang
           export HOSTCC=gcc
           export HOSTCXX=g++
-          export HOSTLD=ld
+          export HOSTLD=ld.bfd
+          export HOSTLDFLAGS="-fuse-ld=bfd"
           export LD=ld.lld
           export AR=llvm-ar
           sed -i 's|^CLANG_PREBUILT_BIN=.*|CLANG_PREBUILT_BIN=/usr/lib/llvm-24/bin|' common/build.config.common build/build.config.common 2>/dev/null || true
+          grep -q '^HOSTCC=' common/build.config.gki.aarch64 || cat << 'EOF' >> common/build.config.gki.aarch64
+HOSTCC=gcc
+HOSTCXX=g++
+HOSTLD=ld.bfd
+HOSTLDFLAGS="-fuse-ld=bfd"
+EOF
           ccache -z
           mkdir -p out
           cp common/arch/arm64/configs/gki_defconfig out/.config 2>/dev/null || true
           if [ -f common/scripts/kconfig/merge_config.sh ]; then
             ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
           fi
-          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld.bfd HOSTLDFLAGS="-fuse-ld=bfd" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           echo "=== POS-BUILD .config AUDIT ==="
           grep -nE "defconfig|merge_config|savedefconfig|olddefconfig|FRAGMENT_CONFIG" out/.config 2>/dev/null || true
           ccache -s
