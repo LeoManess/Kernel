@@ -80,7 +80,30 @@ jobs:
           '
           fi
 
-          patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
+          patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch || true
+          if [ -f "security/selinux/status.c.rej" ]; then
+            python3 -c '
+          import re
+          with open("security/selinux/status.c.rej", "r") as f:
+              rej = f.read()
+          added = [line[1:] for line in rej.splitlines() if line.startswith("+") and not line.startswith("+++")]
+          with open("security/selinux/status.c", "r") as f:
+              src = f.read()
+          if added and "susfs" not in src:
+              m = re.search(r"void\s+selinux_status_update_setenforce\s*\([^)]*\)\s*\{", src)
+              if m:
+                  idx = src.find("}", m.end())
+                  if idx != -1:
+                      inject = "\n\t" + "\n\t".join(line.strip() for line in added if line.strip()) + "\n"
+                      src = src[:idx] + inject + src[idx:]
+                      with open("security/selinux/status.c", "w") as f:
+                          f.write(src)
+                      print("security/selinux/status.c atualizado com o hunk oficial do susfs4ksu")
+          '
+            if grep -q "susfs" security/selinux/status.c; then
+              rm -f security/selinux/status.c.rej
+            fi
+          fi
 
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
@@ -163,6 +186,31 @@ jobs:
           curl -LSs "https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh" | bash -s
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
 
+      - name: Setup Clang 24 Upstream
+        run: |
+          set -euo pipefail
+          CLANG_DIR="$GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86/clang-upstream24"
+          mkdir -p "$CLANG_DIR"
+          CLANG_URL=$(curl -fsSL "https://api.github.com/repos/llvm/llvm-project/releases" | jq -r '[.[] | select(.tag_name | startswith("llvmorg-24")) | .assets[]? | select(.name | test("clang\\+llvm-24.*x86_64-linux-gnu.*\\.tar\\.(xz|gz)$")) | .browser_download_url] | first // empty')
+          if [ -n "$CLANG_URL" ]; then
+            echo "Baixando Clang 24 Upstream: $CLANG_URL"
+            curl -fsSL "$CLANG_URL" -o /tmp/clang24.tar.xz
+            tar -xf /tmp/clang24.tar.xz -C "$CLANG_DIR" --strip-components=1
+            rm -f /tmp/clang24.tar.xz
+          else
+            echo "Instalando Clang 24 Upstream via apt.llvm.org..."
+            wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+            echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-24 main" | sudo tee /etc/apt/sources.list.d/llvm-24.list >/dev/null
+            sudo apt-get update
+            sudo apt-get install -y clang-24 lld-24 llvm-24
+            mkdir -p "$CLANG_DIR/bin"
+            for tool in /usr/bin/*-24; do
+              base=$(basename "$tool" -24)
+              ln -sf "$tool" "$CLANG_DIR/bin/$base"
+            done
+          fi
+          "$CLANG_DIR/bin/clang" --version
+
       - name: Generate zchip_optimize.fragment
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -226,36 +274,18 @@ jobs:
           cd $GITHUB_WORKSPACE/gki_kernel
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
-          ccache -z
-
-          CLANG_DIR="$GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86/clang-upstream24"
-          mkdir -p "$CLANG_DIR"
-          CLANG_URL=$(curl -fsSL "https://api.github.com/repos/llvm/llvm-project/releases" | jq -r '[.[] | select(.tag_name | startswith("llvmorg-24")) | .assets[]? | select(.name | test("LLVM-24.*Linux-X64\\.tar\\.xz$")) | .browser_download_url] | first')
-          if [ -n "$CLANG_URL" ] && [ "$CLANG_URL" != "null" ]; then
-            curl -fsSL "$CLANG_URL" -o /tmp/clang24.tar.xz
-            tar -xJf /tmp/clang24.tar.xz -C "$CLANG_DIR" --strip-components=1
-            rm -f /tmp/clang24.tar.xz
-          else
-            wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-            echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-24 main" | sudo tee /etc/apt/sources.list.d/llvm-24.list >/dev/null
-            sudo apt-get update && sudo apt-get install -y clang-24 lld-24 llvm-24
-            mkdir -p "$CLANG_DIR/bin"
-            for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip llvm-as llvm-ranlib; do
-              [ -e "/usr/bin/${tool}-24" ] && ln -sf "/usr/bin/${tool}-24" "$CLANG_DIR/bin/${tool}"
-            done
-          fi
-          export CLANG_PREBUILT_BIN="prebuilts/clang/host/linux-x86/clang-upstream24/bin"
-          export PATH="$CLANG_DIR/bin:$PATH"
+          export CLANG_PREBUILT_BIN=prebuilts/clang/host/linux-x86/clang-upstream24/bin
+          export PATH="$GITHUB_WORKSPACE/gki_kernel/$CLANG_PREBUILT_BIN:$PATH"
           GCC_LIB_DIR=$(dirname $(gcc -print-libgcc-file-name))
           export HOSTLDFLAGS="-L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu -Wl,-rpath,${GCC_LIB_DIR}"
           export LIBRARY_PATH="${GCC_LIB_DIR}:/usr/lib/x86_64-linux-gnu:${LIBRARY_PATH:-}"
-
+          ccache -z
           mkdir -p out
           cp common/arch/arm64/configs/gki_defconfig out/.config 2>/dev/null || true
           if [ -f common/scripts/kconfig/merge_config.sh ]; then
             ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
           fi
-          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 KCFLAGS="-Wno-error" CLANG_PREBUILT_BIN="$CLANG_PREBUILT_BIN" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          KCFLAGS="-Wno-error" FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           echo "=== POS-BUILD .config AUDIT ==="
           grep -nE "defconfig|merge_config|savedefconfig|olddefconfig|FRAGMENT_CONFIG" out/.config 2>/dev/null || true
           ccache -s
