@@ -30,7 +30,7 @@ jobs:
       - name: Setup Build Environment and Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache automake flex lzop bison gperf build-essential zip curl zlib1g-dev g++-multilib libxml2-utils bzip2 libbz2-dev libbz2-1.0 libghc-bzlib-dev squashfs-tools pngcrush schedtool dpkg-dev liblz4-tool make optipng maven libssl-dev pwgen libswitch-perl policycoreutils minicom libxml-sax-base-perl libxml-simple-perl bc libc6-dev-i386 lib32ncurses5-dev x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev xsltproc unzip python3 python3-pip jq cpio
+          sudo apt-get install -y git ccache automake flex lzop bison gperf build-essential zip curl zlib1g-dev g++-multilib libxml2-utils bzip2 libbz2-dev libbz2-1.0 squashfs-tools pngcrush schedtool dpkg-dev liblz4-tool make optipng maven libssl-dev pwgen libswitch-perl policycoreutils minicom libxml-sax-base-perl libxml-simple-perl bc libc6-dev-i386 lib32ncurses5-dev x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev xsltproc unzip python3 python3-pip jq cpio
 
       - name: Setup Ccache
         uses: actions/cache@v4
@@ -52,22 +52,17 @@ jobs:
       - name: Setup Clang 24 Upstream
         run: |
           set -euo pipefail
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy main" | sudo tee /etc/apt/sources.list.d/llvm-24.list
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/apt.llvm.org.gpg
+          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy main" | sudo tee /etc/apt/sources.list.d/llvm24.list
           sudo apt-get update
           sudo apt-get install -y clang-24 lld-24 llvm-24
-          for d in $GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86/clang-r*; do
-            if [ -d "$d" ]; then
-              rm -rf "$d"
-              mkdir -p "$d"
-              ln -sf /usr/lib/llvm-24/bin "$d/bin"
-              ln -sf /usr/lib/llvm-24/lib "$d/lib"
-              ln -sf /usr/lib/llvm-24/include "$d/include"
-              ln -sf /usr/lib/llvm-24/share "$d/share"
-              echo "Substituido $d pelo Clang 24"
-            fi
-          done
-          $GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86/clang-r*/bin/clang --version
+          /usr/lib/llvm-24/bin/clang --version
+          CLANG_R_DIR=$(find "$GITHUB_WORKSPACE/gki_kernel/prebuilts/clang/host/linux-x86" -maxdepth 1 -type d -name "clang-r*" | head -n 1)
+          echo "Substituindo binarios em $CLANG_R_DIR pelo Clang 24..."
+          rm -rf "${CLANG_R_DIR}/bin/"* "${CLANG_R_DIR}/lib/"*
+          ln -sf /usr/lib/llvm-24/bin/* "${CLANG_R_DIR}/bin/"
+          cp -rn /usr/lib/llvm-24/lib/* "${CLANG_R_DIR}/lib/" 2>/dev/null || true
+          "${CLANG_R_DIR}/bin/clang" --version
 
       - name: Inject Latest Official Stable KernelSU
         run: |
@@ -78,8 +73,44 @@ jobs:
       - name: Generate zchip_optimize.fragment
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          printf "CONFIG_KSU=y\nCONFIG_LOCALVERSION=\"\"\nCONFIG_LOCALVERSION_AUTO=n\nCONFIG_LTO_CLANG_FULL=y\nCONFIG_LTO_CLANG_THIN=n\nCONFIG_HZ_250=y\nCONFIG_HZ=250\nCONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y\nCONFIG_ENERGY_MODEL=y\nCONFIG_UCLAMP_TASK=y\nCONFIG_UCLAMP_TASK_GROUP=y\nCONFIG_DEBUG_KERNEL=n\nCONFIG_CRYPTO_LZ4=y\nCONFIG_ZSMALLOC=y\nCONFIG_COMPACTION=y\nCONFIG_NET_SCH_FQ_CODEL=y\nCONFIG_WIREGUARD=y\nCONFIG_IO_URING=y\nCONFIG_F2FS_FS_COMPRESSION=y\nCONFIG_FUSE_BPF=y\nCONFIG_EXFAT_FS=y\nCONFIG_SECCOMP=y\n" > arch/arm64/configs/zchip_optimize.fragment
-          printf "#!/bin/sh\necho \"-Zeus-Kernel\"\n" > scripts/setlocalversion
+          printf '%s
+' \
+            '# 1. KERNELSU OFICIAL ESTAVEL' \
+            'CONFIG_KSU=y' \
+            '' \
+            '# 2. IDENTIFICACAO E FULL LTO' \
+            'CONFIG_LOCALVERSION=""' \
+            'CONFIG_LOCALVERSION_AUTO=n' \
+            'CONFIG_LTO_CLANG_FULL=y' \
+            'CONFIG_LTO_CLANG_THIN=n' \
+            '' \
+            '# 3. CPU, AGENDADOR E BATERIA (HZ 250 + EAS + ZERO DEBUG)' \
+            'CONFIG_HZ_250=y' \
+            'CONFIG_HZ=250' \
+            'CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y' \
+            'CONFIG_ENERGY_MODEL=y' \
+            'CONFIG_UCLAMP_TASK=y' \
+            'CONFIG_UCLAMP_TASK_GROUP=y' \
+            'CONFIG_DEBUG_KERNEL=n' \
+            '' \
+            '# 4. MEMORIA E ZRAM LZ4' \
+            'CONFIG_CRYPTO_LZ4=y' \
+            'CONFIG_COMPACTION=y' \
+            '' \
+            '# 5. REDE E ESTABILIDADE DE PING' \
+            'CONFIG_NET_SCH_FQ_CODEL=y' \
+            'CONFIG_WIREGUARD=y' \
+            '' \
+            '# 6. ARMAZENAMENTO E OTG (F2FS + EXFAT)' \
+            'CONFIG_IO_URING=y' \
+            'CONFIG_F2FS_FS_COMPRESSION=y' \
+            'CONFIG_FUSE_BPF=y' \
+            'CONFIG_EXFAT_FS=y' \
+            '' \
+            '# 7. SEGURANCA' \
+            'CONFIG_SECCOMP=y' > arch/arm64/configs/zchip_optimize.fragment
+
+          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
           echo 'FRAGMENT_CONFIG="zchip_optimize.fragment"' >> build.config.gki.aarch64
 
@@ -89,18 +120,18 @@ jobs:
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           ccache -z
-          GCC_LIB_DIR=$(dirname $(gcc -print-libgcc-file-name))
-          export HOSTLDFLAGS="-L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu -Wl,-rpath,${GCC_LIB_DIR}"
-          export LIBRARY_PATH="${GCC_LIB_DIR}:/usr/lib/x86_64-linux-gnu:${LIBRARY_PATH:-}"
           mkdir -p out
           cp common/arch/arm64/configs/gki_defconfig out/.config 2>/dev/null || true
           if [ -f common/scripts/kconfig/merge_config.sh ]; then
             ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
           fi
-          KCFLAGS="-Wno-error" FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          GCC_LIB_DIR=$(dirname $(gcc -print-libgcc-file-name))
+          export HOSTLDFLAGS="-L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu -Wl,--allow-shlib-undefined -Wl,-rpath,${GCC_LIB_DIR}"
+          export LIBRARY_PATH="${GCC_LIB_DIR}:/usr/lib/x86_64-linux-gnu:${LIBRARY_PATH:-}"
+          FILES="arch/arm64/boot/Image" SKIP_MRPROPER=1 SKIP_ABI=1 KCFLAGS="-Wno-error" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
-      - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
+      - name: Package AnyKernel3, Stock Repack & Official KSU APK
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE
@@ -113,7 +144,6 @@ jobs:
           fi
           echo "Kernel Image encontrado em: $KERNEL_IMAGE"
 
-          # 1. Empacota AnyKernel3 usando o AnyKernel3.zip local da raiz do repositorio
           if [ ! -f "AnyKernel3.zip" ]; then
             echo "ERRO: Arquivo AnyKernel3.zip nao encontrado na raiz do repositorio!"
             exit 1
@@ -133,10 +163,9 @@ jobs:
           sed -i 's/device.name4=.*/device.name4=sapphiren/g' anykernel.sh
           sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Clang 24 + Official KSU)/g' anykernel.sh
           [ -f tools/ak3-core.sh ] && sed -i 's|abort "Unable to determine active slot. Aborting...";|[ -z "\$SLOT" ] \&\& SLOT=\$(bootctl get-current-slot 2>/dev/null); case \$SLOT in 0) SLOT=_a;; 1) SLOT=_b;; esac; [ -z "\$SLOT" ] \&\& [ -e /dev/block/bootdevice/by-name/boot_a ] \&\& SLOT=_a; [ -z "\$SLOT" ] \&\& abort "Unable to determine active slot. Aborting...";|' tools/ak3-core.sh
-          zip -r9 ../Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip * -x .git README.md *placeholder
+          zip -r9 ../Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip * -x .git README.md *placeholder
           cd ..
 
-          # 2. Repack do boot.img (tapas/topaz) usando magiskboot local da raiz do repositorio
           if [ -f "boot.zip" ]; then
             if [ ! -f "magiskboot" ]; then
               echo "ERRO: Arquivo magiskboot nao encontrado na raiz do repositorio!"
@@ -148,21 +177,14 @@ jobs:
             chmod +x ./magiskboot
             ./magiskboot unpack boot.img
             cp "../$KERNEL_IMAGE" kernel
-            ./magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-SUSFS-boot.img
+            ./magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-Clang24-boot.img
             cd ..
           fi
 
-          # 3. Download APK Oficial do KernelSU
           KSU_TAG=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
           KSU_APK_URL=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           if [ -n "$KSU_APK_URL" ] && [ "$KSU_APK_URL" != "null" ]; then
             curl -fsSL -o "KernelSU-${KSU_TAG}-Official.apk" "$KSU_APK_URL"
-          fi
-
-          # 4. Download Modulo ReSuSFS
-          RESUSFS_URL=$(curl -fsSL "https://api.github.com/repos/ahmed-alnassif/ReSuSFS/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".zip")) | .browser_download_url' | head -n 1)
-          if [ -n "$RESUSFS_URL" ] && [ "$RESUSFS_URL" != "null" ]; then
-            curl -fsSL -o "ReSuSFS-latest.zip" "$RESUSFS_URL"
           fi
 
           rm -rf gki_kernel
@@ -170,12 +192,11 @@ jobs:
       - name: Upload Artifacts (Backup)
         uses: actions/upload-artifact@v4
         with:
-          name: Zeus-Kernel-Build-${{ github.run_number }}
+          name: Zeus-Kernel-Clang24-Build-${{ github.run_number }}
           path: |
-            Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip
-            Zeus-Kernel-Official-KSU-SUSFS-boot.img
+            Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip
+            Zeus-Kernel-Official-KSU-Clang24-boot.img
             KernelSU-*.apk
-            ReSuSFS-latest.zip
           if-no-files-found: ignore
 
       - name: Publish to GitHub Release
@@ -184,12 +205,20 @@ jobs:
           tag_name: zeus-clang24-ksu-${{ github.run_number }}
           name: Zeus Kernel GKI 5.15 | Clang 24 + Official KSU (Build #${{ github.run_number }})
           body: |
-            ⚡ **Zeus Kernel | GKI 5.15 (Clang 24 + Official KSU)** ⚡
+            ⚡ **Zeus Kernel | GKI 5.15 (Clang 24 Upstream)** ⚡
+            📱 **Devices:**
+            • Redmi Note 12 4G (`tapas` / `topaz`)
+            • Redmi Note 13 4G (`sapphire` / `sapphiren`) — *AnyKernel3 only*
+            🐧 **Base:** Linux 5.15.223 (AOSP Android 13 GKI)
+
+            ✨ **Build Highlights:**
+            • 🔥 **Compiled with Clang 24 Upstream** + Full LTO
+            • 🛡️ **Official Stable KernelSU** natively integrated
+            • 🔋 **Battery & Efficiency:** HZ 250, Schedutil with Energy Model (EAS), UCLAMP, and zero debug overhead
           files: |
-            Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip
-            Zeus-Kernel-Official-KSU-SUSFS-boot.img
+            Zeus-Kernel-Official-KSU-Clang24-Anykernel.zip
+            Zeus-Kernel-Official-KSU-Clang24-boot.img
             KernelSU-*.apk
-            ReSuSFS-latest.zip
 
       - name: Cleanup Swap Before Runner Exit
         if: always()
