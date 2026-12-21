@@ -279,7 +279,14 @@ jobs:
           export LD=ld.lld
           export AR=llvm-ar
           sed -i 's|^CLANG_PREBUILT_BIN=.*|CLANG_PREBUILT_BIN=/usr/lib/llvm-24/bin|' common/build.config.common build/build.config.common 2>/dev/null || true
-          grep -q '^HOSTCC=' common/build.config.gki.aarch64 || printf '%s\n' 'HOSTCC=gcc' 'HOSTCXX=g++' 'HOSTLD=ld.bfd' 'HOSTLDFLAGS="-fuse-ld=bfd"' >> common/build.config.gki.aarch64
+          if ! grep -q '^HOSTCC=' common/build.config.gki.aarch64; then
+            {
+              echo 'HOSTCC=gcc'
+              echo 'HOSTCXX=g++'
+              echo 'HOSTLD=ld.bfd'
+              echo 'HOSTLDFLAGS="-fuse-ld=bfd"'
+            } >> common/build.config.gki.aarch64
+          fi
           ccache -z
           mkdir -p out
           cp common/arch/arm64/configs/gki_defconfig out/.config 2>/dev/null || true
