@@ -241,14 +241,17 @@ jobs:
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel
-          export PATH="/usr/local/bin:$PATH"
+          export CLANG_PREBUILT_BIN=/usr/lib/llvm-24/bin
+          export PATH="/usr/lib/llvm-24/bin:/usr/local/bin:$PATH"
           export CCACHE_DIR=~/.ccache
           export CCACHE_MAXSIZE=5G
           export LLVM=1
           export LLVM_IAS=1
           export CC=clang
+          export HOSTCC=clang
           export LD=ld.lld
           export AR=llvm-ar
+          sed -i 's|^CLANG_PREBUILT_BIN=.*|CLANG_PREBUILT_BIN=/usr/lib/llvm-24/bin|' common/build.config.common build/build.config.common 2>/dev/null || true
           ccache -z
           mkdir -p out
           cp common/arch/arm64/configs/gki_defconfig out/.config 2>/dev/null || true
