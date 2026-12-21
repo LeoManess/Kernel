@@ -274,8 +274,8 @@ jobs:
           export CC=clang
           export HOSTCC=gcc
           export HOSTCXX=g++
-          export HOSTLD=ld.bfd
-export HOSTLDFLAGS="-fuse-ld=bfd"
+                    export HOSTLD=ld.bfd
+          export HOSTLDFLAGS="-fuse-ld=bfd"
           export LD=ld.lld
           export AR=llvm-ar
           sed -i 's|^CLANG_PREBUILT_BIN=.*|CLANG_PREBUILT_BIN=/usr/lib/llvm-24/bin|' common/build.config.common build/build.config.common 2>/dev/null || true
