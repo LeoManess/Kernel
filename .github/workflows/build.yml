@@ -112,10 +112,8 @@ jobs:
       - name: Configure Zeus Kernel Optimizations & Features
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          sed -i 's/-dirty//g' scripts/setlocalversion
-          if ! grep -q -- "-Zeus-Kernel" scripts/setlocalversion; then
-            sed -i 's/printf "%s%s" "$res" "$at"/printf "%s-Zeus-Kernel%s" "$res" "$at"/g' scripts/setlocalversion || true
-          fi
+          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
+          chmod +x scripts/setlocalversion
           printf '%s\n' \
             'CONFIG_KSU=y' \
             'CONFIG_NOMOUNT=y' \
