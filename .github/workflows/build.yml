@@ -82,6 +82,69 @@ jobs:
           echo "=== KernelSU Official Stable Tag: $KSU_TAG ==="
           curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$KSU_TAG"
 
+      - name: Inject SUSFS with WildKernels 5.15 Fixes
+        run: |
+          set -euo pipefail
+          cd $GITHUB_WORKSPACE
+
+          git clone --depth=1 -b gki-android13-5.15 https://gitlab.com/simonpunk/susfs4ksu.git susfs_515
+          git clone --depth=1 -b gki-android14-6.1 https://gitlab.com/simonpunk/susfs4ksu.git susfs_61
+
+          cp -r susfs_515/kernel_patches/fs/* gki_kernel/common/fs/
+          cp -r susfs_515/kernel_patches/include/linux/* gki_kernel/common/include/linux/
+
+          cd gki_kernel/common
+
+          if ! grep -q 'i_user_ns' include/linux/fs.h; then
+            python3 -c '
+          import re
+          with open("fs/susfs.c", "r") as f:
+              content = f.read()
+          content = re.sub(r"\bi_user_ns\s*\([^()]*\)", "&init_user_ns", content)
+          with open("fs/susfs.c", "w") as f:
+              f.write(content)
+          print("fs/susfs.c adaptado para kernel 5.15 (&init_user_ns)")
+          '
+          fi
+
+          patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
+
+          cd KernelSU
+          patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          python3 -c '
+          import re
+          with open("kernel/policy/app_profile.c", "r") as f:
+              c = f.read()
+          headers = "#include <linux/sched.h>\n#include <linux/sched/signal.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          if "susfs_def.h" not in c:
+              c = headers + c
+          if "susfs_is_current_ksu_domain" not in c:
+              c = c.replace("void ksu_seccomp_allow_cache", "extern bool susfs_is_current_ksu_domain(void);\nvoid ksu_seccomp_allow_cache", 1)
+          c = re.sub(r"\bp->", "current->", c)
+          c = re.sub(r"for_each_thread\s*\(\s*(p|current)\s*,\s*t\s*\)", "struct task_struct *curr_p = current, *t;\n\tfor_each_thread(curr_p, t)", c)
+          c = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", c, flags=re.M)
+          with open("kernel/policy/app_profile.c", "w") as f:
+              f.write(c)
+
+          with open("kernel/hook/setuid_hook.c", "r") as f:
+              s = f.read()
+          s_headers = "#include <linux/sched.h>\n#include <linux/cred.h>\n#include <linux/thread_info.h>\n#include <linux/susfs_def.h>\n"
+          if "susfs_def.h" not in s:
+              s = s_headers + s
+          s = re.sub(r"^.*ksu_(set|clear)_task_tracepoint_flag.*\n", "", s, flags=re.M)
+          with open("kernel/hook/setuid_hook.c", "w") as f:
+              f.write(s)
+          '
+          find . -name '*.rej' -delete
+
+          cd $GITHUB_WORKSPACE/gki_kernel/common
+          REJ=$(find . -name '*.rej' -print -quit)
+          if [ -n "$REJ" ]; then
+            echo "ERRO CRITICO: SUSFS patch deixou rejeicao em $REJ"
+            exit 1
+          fi
+          echo "SUSFS injetado com sucesso sem rejeicoes!"
+
       - name: Integrate NoMount Built-in & Unicode Bypass Fix
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -116,6 +179,17 @@ jobs:
           chmod +x scripts/setlocalversion
           printf '%s\n' \
             'CONFIG_KSU=y' \
+            'CONFIG_KSU_SUSFS=y' \
+            'CONFIG_KSU_SUSFS_SUS_PATH=y' \
+            'CONFIG_KSU_SUSFS_SUS_MOUNT=y' \
+            'CONFIG_KSU_SUSFS_SUS_KSTAT=y' \
+            'CONFIG_KSU_SUSFS_SPOOF_UNAME=y' \
+            'CONFIG_KSU_SUSFS_ENABLE_LOG=y' \
+            'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y' \
+            'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y' \
+            'CONFIG_KSU_SUSFS_SUS_MAP=y' \
+            'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y' \
+            'CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y' \
             'CONFIG_NOMOUNT=y' \
             'CONFIG_LOCALVERSION=""' \
             'CONFIG_LOCALVERSION_AUTO=n' \
@@ -143,7 +217,7 @@ jobs:
             'CONFIG_UAPI_HEADER_TEST=n' \
             'CONFIG_HEADERS_INSTALL=n' \
             > arch/arm64/configs/zchip_optimize.fragment
-          printf '%s\n' 'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y' 'CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4' 'CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4' >> arch/arm64/configs/gki_defconfig
+          printf '%s\n' 'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y' 'CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4' 'CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4' 'CONFIG_KSU_SUSFS=y' 'CONFIG_KSU_SUSFS_SUS_PATH=y' 'CONFIG_KSU_SUSFS_SUS_MOUNT=y' 'CONFIG_KSU_SUSFS_SUS_KSTAT=y' 'CONFIG_KSU_SUSFS_SPOOF_UNAME=y' 'CONFIG_KSU_SUSFS_ENABLE_LOG=y' 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y' 'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y' 'CONFIG_KSU_SUSFS_SUS_MAP=y' 'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y' 'CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y' >> arch/arm64/configs/gki_defconfig
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -229,6 +303,12 @@ jobs:
             curl -fsSL -o "KernelSU-${KSU_TAG}-Official.apk" "$KSU_APK_URL"
           fi
 
+          # 4. Download Modulo ReSuSFS
+          RESUSFS_URL=$(curl -fsSL "https://api.github.com/repos/ahmed-alnassif/ReSuSFS/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".zip")) | .browser_download_url' | head -n 1)
+          if [ -n "$RESUSFS_URL" ] && [ "$RESUSFS_URL" != "null" ]; then
+            curl -fsSL -o "ReSuSFS-latest.zip" "$RESUSFS_URL"
+          fi
+
           rm -rf gki_kernel
 
       - name: Upload Build Artifacts
@@ -239,6 +319,7 @@ jobs:
             Zeus-Kernel-Clang24-Official-KSU-Anykernel.zip
             Zeus-Kernel-Clang24-Official-KSU-boot.img
             KernelSU-*-Official.apk
+            ReSuSFS-latest.zip
           if-no-files-found: ignore
 
       - name: Publish to GitHub Release
@@ -250,4 +331,5 @@ jobs:
             Zeus-Kernel-Clang24-Official-KSU-Anykernel.zip
             Zeus-Kernel-Clang24-Official-KSU-boot.img
             KernelSU-*-Official.apk
+            ReSuSFS-latest.zip
           generate_release_notes: true
