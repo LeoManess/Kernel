@@ -128,15 +128,12 @@ jobs:
             'CONFIG_UCLAMP_TASK=y' \
             'CONFIG_UCLAMP_TASK_GROUP=y' \
             'CONFIG_DEBUG_KERNEL=n' \
+            'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y' \
+            'CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4' \
+            'CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4' \
             'CONFIG_CRYPTO_LZ4=y' \
             'CONFIG_ZSMALLOC=y' \
             'CONFIG_COMPACTION=y' \
-            'CONFIG_NET_SCHED=y' \
-            'CONFIG_TCP_CONG_ADVANCED=y' \
-            'CONFIG_TCP_CONG_BBR=y' \
-            'CONFIG_DEFAULT_BBR=y' \
-            'CONFIG_DEFAULT_TCP_CONG="bbr"' \
-            'CONFIG_NET_SCH_CAKE=y' \
             'CONFIG_NET_SCH_FQ_CODEL=y' \
             'CONFIG_WIREGUARD=y' \
             'CONFIG_IO_URING=y' \
@@ -149,7 +146,6 @@ jobs:
             'CONFIG_UAPI_HEADER_TEST=n' \
             'CONFIG_HEADERS_INSTALL=n' \
             > arch/arm64/configs/zchip_optimize.fragment
-          cat arch/arm64/configs/zchip_optimize.fragment >> arch/arm64/configs/gki_defconfig
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -164,7 +160,6 @@ jobs:
           sed -i 's/KMI_SYMBOL_LIST_STRICT_MODE=1/KMI_SYMBOL_LIST_STRICT_MODE=0/g' common/build.config.gki*
           sed -i 's/TRIM_NONLISTED_KMI=1/TRIM_NONLISTED_KMI=0/g' common/build.config.gki*
           sed -i 's/MODULES_LIST=/#MODULES_LIST=/g' common/build.config.gki*
-          sed -i 's/^GKI_MODULES_LIST=/#GKI_MODULES_LIST=/g' common/build.config.aarch64 2>/dev/null || true
           export HOSTCFLAGS="--sysroot=/ -I/usr/include -I/usr/include/x86_64-linux-gnu"
           export HOSTLDFLAGS="--sysroot=/ --rtlib=libgcc -L${GCC_LIB_DIR} -L/usr/lib/x86_64-linux-gnu -Wl,-rpath,${GCC_LIB_DIR} -Wl,--allow-shlib-undefined"
           export LIBRARY_PATH="${GCC_LIB_DIR}:/usr/lib/x86_64-linux-gnu:${LIBRARY_PATH:-}"
@@ -173,8 +168,8 @@ jobs:
           if [ -f common/scripts/kconfig/merge_config.sh ]; then
             ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
           fi
-          common/scripts/config --file out/.config -d UAPI_HEADER_TEST -d HEADERS_INSTALL -e NET_SCHED -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG "bbr" -e NET_SCH_CAKE || true
-          FILES="arch/arm64/boot/Image" SKIP_DEFCONFIG_CHECK=1 SKIP_MRPROPER=1 SKIP_ABI=1 KMI_SYMBOL_LIST_STRICT_MODE=0 TRIM_NONLISTED_KMI=0 KCFLAGS="-Wno-error" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all) || test -f out/android13-5.15/common/arch/arm64/boot/Image
+          common/scripts/config --file out/.config -d UAPI_HEADER_TEST -d HEADERS_INSTALL || true
+          FILES="arch/arm64/boot/Image" SKIP_DEFCONFIG_CHECK=1 SKIP_MRPROPER=1 SKIP_ABI=1 KMI_SYMBOL_LIST_STRICT_MODE=0 TRIM_NONLISTED_KMI=0 KCFLAGS="-Wno-error" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack & Official KSU APK
