@@ -114,6 +114,7 @@ jobs:
           cd $GITHUB_WORKSPACE/gki_kernel/common
           printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
+          sed -i 's/"pfifo_fast"/"cake"/g' net/core/dev.c net/sched/sch_generic.c
           printf '%s\n' \
             'CONFIG_KSU=y' \
             'CONFIG_NOMOUNT=y' \
@@ -131,6 +132,11 @@ jobs:
             'CONFIG_CRYPTO_LZ4=y' \
             'CONFIG_ZSMALLOC=y' \
             'CONFIG_COMPACTION=y' \
+            'CONFIG_TCP_CONG_ADVANCED=y' \
+            'CONFIG_TCP_CONG_BBR=y' \
+            'CONFIG_DEFAULT_BBR=y' \
+            'CONFIG_DEFAULT_TCP_CONG="bbr"' \
+            'CONFIG_NET_SCH_CAKE=y' \
             'CONFIG_NET_SCH_FQ_CODEL=y' \
             'CONFIG_WIREGUARD=y' \
             'CONFIG_IO_URING=y' \
