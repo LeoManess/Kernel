@@ -150,6 +150,7 @@ jobs:
             'CONFIG_UAPI_HEADER_TEST=n' \
             'CONFIG_HEADERS_INSTALL=n' \
             > arch/arm64/configs/zchip_optimize.fragment
+          cat arch/arm64/configs/zchip_optimize.fragment >> arch/arm64/configs/gki_defconfig
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
