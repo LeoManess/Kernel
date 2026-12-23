@@ -1,4 +1,4 @@
-name: Build Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + Ptrace + BBG)
+name: Build Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + SUSFS + Ptrace + BBG)
 
 on:
   workflow_dispatch:
@@ -107,7 +107,71 @@ jobs:
           '
           fi
 
-          patch -p1 --forward < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
+          patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch || true
+
+          python3 -c '
+          import glob, os, re
+
+          for rej_path in glob.glob("**/*.rej", recursive=True):
+              target_path = rej_path[:-4]
+              print(f"=== Resolvendo rejeicao automatica em {target_path} ({rej_path}) ===")
+              with open(rej_path, "r") as f:
+                  rej_lines = f.readlines()
+              with open(target_path, "r") as f:
+                  src_lines = f.readlines()
+
+              hunks = []
+              cur = None
+              for line in rej_lines:
+                  m = re.match(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+                  if m:
+                      if cur:
+                          hunks.append(cur)
+                      cur = {"line": int(m.group(1)), "body": []}
+                  elif cur is not None and not line.startswith("---") and not line.startswith("+++"):
+                      cur["body"].append(line)
+              if cur:
+                  hunks.append(cur)
+
+              for h in hunks:
+                  old_seq = [l[1:] for l in h["body"] if l.startswith((" ", "-"))]
+                  new_seq = [l[1:] for l in h["body"] if l.startswith((" ", "+"))]
+                  if not old_seq:
+                      continue
+                  best_idx = -1
+                  best_dist = 10**9
+                  for i in range(len(src_lines) - len(old_seq) + 1):
+                      if [x.strip() for x in src_lines[i:i+len(old_seq)]] == [x.strip() for x in old_seq]:
+                          dist = abs(i - h["line"])
+                          if dist < best_dist:
+                              best_dist = dist
+                              best_idx = i
+                  if best_idx == -1:
+                      anchors = [l[1:] for l in h["body"] if l.startswith(" ") and l.strip()]
+                      removals = [l[1:] for l in h["body"] if l.startswith("-")]
+                      additions = [l[1:] for l in h["body"] if l.startswith("+")]
+                      if not removals and anchors:
+                          first_a = anchors[0].strip()
+                          for i in range(max(0, h["line"] - 80), min(len(src_lines), h["line"] + 80)):
+                              if src_lines[i].strip() == first_a:
+                                  insert_pos = i + 1
+                                  src_lines[insert_pos:insert_pos] = additions
+                                  best_idx = insert_pos
+                                  print(f"Hunk inserido por ancora ({first_a}) na linha {insert_pos+1}")
+                                  break
+                  else:
+                      src_lines[best_idx:best_idx+len(old_seq)] = new_seq
+                      print(f"Hunk aplicado com sucesso na linha {best_idx+1}")
+
+                  if best_idx == -1:
+                      print("FALHA ao resolver hunk:")
+                      print("".join(h["body"]))
+                      raise SystemExit(1)
+
+              with open(target_path, "w") as f:
+                  f.writelines(src_lines)
+              os.remove(rej_path)
+          '
 
           cd KernelSU
           patch -p1 --forward --fuzz=3 < $GITHUB_WORKSPACE/susfs_61/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
@@ -217,7 +281,22 @@ jobs:
             'CONFIG_UAPI_HEADER_TEST=n' \
             'CONFIG_HEADERS_INSTALL=n' \
             > arch/arm64/configs/zchip_optimize.fragment
-          printf '%s\n' 'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y' 'CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4' 'CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4' 'CONFIG_KSU_SUSFS=y' 'CONFIG_KSU_SUSFS_SUS_PATH=y' 'CONFIG_KSU_SUSFS_SUS_MOUNT=y' 'CONFIG_KSU_SUSFS_SUS_KSTAT=y' 'CONFIG_KSU_SUSFS_SPOOF_UNAME=y' 'CONFIG_KSU_SUSFS_ENABLE_LOG=y' 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y' 'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y' 'CONFIG_KSU_SUSFS_SUS_MAP=y' 'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y' 'CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y' >> arch/arm64/configs/gki_defconfig
+          printf '%s\n' \
+            'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y' \
+            'CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4' \
+            'CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4' \
+            'CONFIG_KSU_SUSFS=y' \
+            'CONFIG_KSU_SUSFS_SUS_PATH=y' \
+            'CONFIG_KSU_SUSFS_SUS_MOUNT=y' \
+            'CONFIG_KSU_SUSFS_SUS_KSTAT=y' \
+            'CONFIG_KSU_SUSFS_SPOOF_UNAME=y' \
+            'CONFIG_KSU_SUSFS_ENABLE_LOG=y' \
+            'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y' \
+            'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y' \
+            'CONFIG_KSU_SUSFS_SUS_MAP=y' \
+            'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y' \
+            'CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y' \
+            >> arch/arm64/configs/gki_defconfig
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -275,7 +354,7 @@ jobs:
           sed -i 's/device.name2=.*/device.name2=topaz/g' anykernel.sh
           sed -i 's/device.name3=.*/device.name3=sapphire/g' anykernel.sh
           sed -i 's/device.name4=.*/device.name4=sapphiren/g' anykernel.sh
-          sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + Ptrace + BBG)/g' anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + SUSFS + Ptrace + BBG)/g' anykernel.sh
           [ -f tools/ak3-core.sh ] && sed -i 's|abort "Unable to determine active slot. Aborting...";|[ -z "\$SLOT" ] \&\& SLOT=\$(bootctl get-current-slot 2>/dev/null); case \$SLOT in 0) SLOT=_a;; 1) SLOT=_b;; esac; [ -z "\$SLOT" ] \&\& [ -e /dev/block/bootdevice/by-name/boot_a ] \&\& SLOT=_a; [ -z "\$SLOT" ] \&\& abort "Unable to determine active slot. Aborting...";|' tools/ak3-core.sh
           zip -r9 ../Zeus-Kernel-Clang24-Official-KSU-Anykernel.zip * -x .git README.md *placeholder
           cd ..
@@ -326,10 +405,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v5.15-clang24-${{ github.run_number }}
-          name: Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + BBG) #${{ github.run_number }}
+          name: Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + SUSFS + BBG) #${{ github.run_number }}
           files: |
             Zeus-Kernel-Clang24-Official-KSU-Anykernel.zip
             Zeus-Kernel-Clang24-Official-KSU-boot.img
-            KernelSU-*-Official.apk
-            ReSuSFS-latest.zip
-          generate_release_notes: true
+  
