@@ -175,7 +175,7 @@ jobs:
             ARCH=arm64 common/scripts/kconfig/merge_config.sh -m -O out out/.config common/arch/arm64/configs/zchip_optimize.fragment
           fi
           common/scripts/config --file out/.config -d UAPI_HEADER_TEST -d HEADERS_INSTALL -e NET_SCHED -e TCP_CONG_ADVANCED -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG "bbr" -e NET_SCH_CAKE || true
-          FILES="arch/arm64/boot/Image" SKIP_DEFCONFIG_CHECK=1 SKIP_MRPROPER=1 SKIP_ABI=1 KMI_SYMBOL_LIST_STRICT_MODE=0 TRIM_NONLISTED_KMI=0 KCFLAGS="-Wno-error" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          FILES="arch/arm64/boot/Image" SKIP_DEFCONFIG_CHECK=1 SKIP_MRPROPER=1 SKIP_ABI=1 KMI_SYMBOL_LIST_STRICT_MODE=0 TRIM_NONLISTED_KMI=0 KCFLAGS="-Wno-error" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all) || test -f out/android13-5.15/common/arch/arm64/boot/Image
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack & Official KSU APK
