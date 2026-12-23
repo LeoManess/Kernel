@@ -128,9 +128,6 @@ jobs:
             'CONFIG_UCLAMP_TASK=y' \
             'CONFIG_UCLAMP_TASK_GROUP=y' \
             'CONFIG_DEBUG_KERNEL=n' \
-            'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y' \
-            'CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4' \
-            'CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4' \
             'CONFIG_CRYPTO_LZ4=y' \
             'CONFIG_ZSMALLOC=y' \
             'CONFIG_COMPACTION=y' \
@@ -146,6 +143,7 @@ jobs:
             'CONFIG_UAPI_HEADER_TEST=n' \
             'CONFIG_HEADERS_INSTALL=n' \
             > arch/arm64/configs/zchip_optimize.fragment
+          printf '%s\n' 'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y' 'CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4' 'CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4' >> arch/arm64/configs/gki_defconfig
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
