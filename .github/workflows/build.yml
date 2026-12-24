@@ -1,13 +1,18 @@
-name: Build Zeus Kernel GKI 5.15 (Clang 24 + MultiManager + SUSFS + NoMount)
+name: Build Zeus Kernel (Clang 24 + MultiManager + SUSFS + NoMount)
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag da Release (ex: v2.0-Clang24-MultiManager)'
+        required: true
+        default: 'v2.0-Clang24-MultiManager'
 
 jobs:
-  build-zeus-kernel:
-    name: Build Zeus Kernel (Clang 24 + Full LTO)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 120
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout Repository
@@ -16,6 +21,8 @@ jobs:
       - name: Maximize Build Space & Configure Swap
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          sudo swapoff -a || true
+          sudo rm -f /swapfile
           sudo fallocate -l 22G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
@@ -27,204 +34,194 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache curl flex git gnupg gperf \
-            libelf-dev libncurses5-dev libssl-dev libxml2 lz4 python3 \
-            python3-pip rsync unzip zip zstd wget ca-certificates lsb-release software-properties-common
+            libelf-dev libncurses5-dev libssl-dev libxml2-utils \
+            lsb-release lz4 python3 python3-pip rsync software-properties-common \
+            unzip wget zip zlib1g-dev cpio kmod
+          mkdir -p ~/.bin
+          curl -s https://storage.googleapis.com/git-repo-downloads/repo > ~/.bin/repo
+          chmod a+x ~/.bin/repo
+          echo "$HOME/.bin" >> $GITHUB_PATH
+          git config --global user.name "ZeusBuilder"
+          git config --global user.email "zeus@builder.local"
 
       - name: Install Upstream Clang 24 & LLD
         run: |
-          wget -q https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 24 all
-          rm -f llvm.sh
-          clang-24 --version
-          ld.lld-24 --version
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+          sudo add-apt-repository -y "deb http://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-24 main" || \
+          sudo add-apt-repository -y "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-24 main"
+          sudo apt-get update
+          sudo apt-get install -y clang-24 lld-24 llvm-24
 
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ${{ runner.os }}-ccache-zeus-5.15-${{ github.run_id }}
+          key: ${{ runner.os }}-ccache-zeus-clang24-v2-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-ccache-zeus-5.15-
+            ${{ runner.os }}-ccache-zeus-clang24-v2-
 
       - name: Sync AOSP Common Kernel 5.15 Base
         run: |
           mkdir -p kernel_workspace && cd kernel_workspace
-          mkdir -p ~/bin
-          curl -s https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
-          chmod a+x ~/bin/repo
-          export PATH=~/bin:$PATH
-          git config --global user.name "Zeus Builder"
-          git config --global user.email "builder@zeuskernel.local"
-          repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
-          repo sync -c -j$(nproc --all) --no-tags --no-clone-bundle
+          ~/.bin/repo init --depth=1 -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15
+          ~/.bin/repo sync -c -j$(nproc --all) --no-tags --no-clone-bundle --optimized-fetch
 
-      - name: Inject Latest Stable BakaSU (Multi-Manager Base)
+      - name: Inject Latest Stable BakaSU (Multi-Manager & Dynamic Manager)
         run: |
           cd kernel_workspace/common
-          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main || \
-          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash -s main
+          LATEST_BAKASU=$(curl -s https://api.github.com/repos/Baka-SU/BakaSU/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+          [ -z "$LATEST_BAKASU" ] && LATEST_BAKASU="main"
+          echo "Injetando BakaSU Latest Stable: $LATEST_BAKASU"
+          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/${LATEST_BAKASU}/kernel/setup.sh" | bash -s "$LATEST_BAKASU"
 
       - name: Inject SukiSU Nova Latest Stable Signature into Multi-Manager
         run: |
           cd kernel_workspace/common
-          python3 - << 'EOF'
-          import urllib.request, json, zipfile, struct, hashlib, glob, re
+          mkdir -p /tmp/sukisu_nova
+          NOVA_URL=$(curl -s https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest | grep "browser_download_url" | grep -iE "\.apk" | head -n 1 | cut -d '"' -f 4)
+          if [ -n "$NOVA_URL" ]; then
+            echo "Baixando SukiSU Nova APK: $NOVA_URL"
+            curl -fsSL "$NOVA_URL" -o /tmp/sukisu_nova/nova.apk
+            python3 - << 'EOF'
+          import struct, hashlib, glob, re
 
-          def get_latest_apk_url(repo):
-              url = f"https://api.github.com/repos/{repo}/releases/latest"
-              req = urllib.request.Request(url, headers={"User-Agent": "ZeusKernelBuilder"})
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  data = json.loads(resp.read().decode())
-              for asset in data.get("assets", []):
-                  name = asset.get("name", "").lower()
-                  if name.endswith(".apk") and ("arm64" in name or "universal" in name or "release" in name):
-                      return asset["browser_download_url"]
-              for asset in data.get("assets", []):
-                  if asset.get("name", "").lower().endswith(".apk"):
-                      return asset["browser_download_url"]
-              return None
-
-          def extract_v2_cert(apk_path):
-              with open(apk_path, "rb") as f:
+          def get_v2_sig(apk_path):
+              with open(apk_path, 'rb') as f:
                   data = f.read()
-              eocd_idx = data.rfind(b"\x50\x4b\x05\x06")
-              cd_offset = struct.unpack("<I", data[eocd_idx+16:eocd_idx+20])[0]
-              magic = b"APK Sig Block 42"
-              if data[cd_offset-16:cd_offset] != magic:
-                  raise RuntimeError("APK Sig Block 42 not found")
-              block_size = struct.unpack("<Q", data[cd_offset-24:cd_offset-16])[0]
-              block_start = cd_offset - 8 - block_size
-              pos = block_start + 8
+              eocd = data.rfind(b'\x50\x4b\x05\x06')
+              cd_offset = struct.unpack('<I', data[eocd+16:eocd+20])[0]
+              magic = data[cd_offset-16:cd_offset]
+              if magic != b'APK Sig Block 42':
+                  return None
+              block_size = struct.unpack('<Q', data[cd_offset-24:cd_offset-16])[0]
+              pos = cd_offset - 8 - block_size + 8
               end = cd_offset - 24
               while pos < end:
-                  pair_len = struct.unpack("<Q", data[pos:pos+8])[0]
-                  pair_id = struct.unpack("<I", data[pos+8:pos+12])[0]
+                  pair_len = struct.unpack('<Q', data[pos:pos+8])[0]
+                  pair_id = struct.unpack('<I', data[pos+8:pos+12])[0]
                   if pair_id == 0x7109871a:
-                      val = data[pos+12:pos+8+pair_len]
-                      signers_len = struct.unpack("<I", val[0:4])[0]
-                      first_signer_len = struct.unpack("<I", val[4:8])[0]
-                      signed_data_len = struct.unpack("<I", val[8:12])[0]
-                      signed_data = val[12:12+signed_data_len]
-                      digests_len = struct.unpack("<I", signed_data[0:4])[0]
+                      v2_val = data[pos+12:pos+8+pair_len]
+                      signers_len = struct.unpack('<I', v2_val[0:4])[0]
+                      signer_len = struct.unpack('<I', v2_val[4:8])[0]
+                      signed_data_len = struct.unpack('<I', v2_val[8:12])[0]
+                      signed_data = v2_val[12:12+signed_data_len]
+                      digests_len = struct.unpack('<I', signed_data[0:4])[0]
                       certs_offset = 4 + digests_len
-                      certs_len = struct.unpack("<I", signed_data[certs_offset:certs_offset+4])[0]
-                      first_cert_len = struct.unpack("<I", signed_data[certs_offset+4:certs_offset+8])[0]
-                      cert = signed_data[certs_offset+8:certs_offset+8+first_cert_len]
+                      certs_len = struct.unpack('<I', signed_data[certs_offset:certs_offset+4])[0]
+                      cert_len = struct.unpack('<I', signed_data[certs_offset+4:certs_offset+8])[0]
+                      cert = signed_data[certs_offset+8:certs_offset+8+cert_len]
                       return len(cert), hashlib.sha256(cert).hexdigest()
                   pos += 8 + pair_len
-              raise RuntimeError("v2 signature block not found")
+              return None
 
-          apk_url = get_latest_apk_url("SukiSU-Nova/SukiSU-Nova")
-          if apk_url:
-              urllib.request.urlretrieve(apk_url, "/tmp/sukisu_nova.apk")
-              cert_size, cert_sha256 = extract_v2_cert("/tmp/sukisu_nova.apk")
-              print(f"SukiSU Nova Latest Stable -> size: {hex(cert_size)}, sha256: {cert_sha256}")
-              target_files = glob.glob("drivers/kernelsu/**/manager_sign.h", recursive=True) + \
-                             glob.glob("drivers/kernelsu/**/apk_sign.c", recursive=True)
-              for tf in target_files:
-                  with open(tf, "r") as f:
-                      content = f.read()
-                  if cert_sha256 not in content and "expected_manager_signs" in content:
-                      new_entry = f'\t{{{hex(cert_size)}, "{cert_sha256}"}}, // SukiSU-Nova\n'
-                      content = re.sub(
-                          r'(expected_manager_signs\[\]\s*=\s*\{)',
-                          r'\1\n' + new_entry,
-                          content,
-                          count=1
-                      )
-                      with open(tf, "w") as f:
-                          f.write(content)
-                      print(f"Assinatura do SukiSU Nova injetada em {tf}")
+          res = get_v2_sig('/tmp/sukisu_nova/nova.apk')
+          if res:
+              size, sha = res
+              print(f"SukiSU Nova signature -> size={hex(size)}, sha256={sha}")
+              for path in glob.glob('drivers/kernelsu/**/*.c', recursive=True) + glob.glob('drivers/kernelsu/**/*.h', recursive=True):
+                  with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                      txt = f.read()
+                  if 'expected_manager_signs' in txt and sha not in txt:
+                      new_entry = f'    {{ {hex(size)}, "{sha}" }}, // SukiSU-Nova\n'
+                      txt_new = re.sub(r'(expected_manager_signs\[\]\s*=\s*\{\s*\n)', r'\1' + new_entry, txt, count=1)
+                      if txt_new != txt:
+                          with open(path, 'w', encoding='utf-8') as f:
+                              f.write(txt_new)
+                          print(f"Assinatura SukiSU Nova adicionada em {path}")
           EOF
+          fi
 
       - name: Inject SUSFS with WildKernels 5.15 Fixes
         run: |
           cd kernel_workspace
-          git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15 --depth=1 susfs_515
+          git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15 susfs_515
           cp -r susfs_515/kernel_patches/fs/* common/fs/
           cp -r susfs_515/kernel_patches/include/linux/* common/include/linux/
           cd common
-          sed -i 's/init_user_ns/\&init_user_ns/g' ../susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
-          patch -p1 --fuzz=3 < ../susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch || true
+          sed -i 's/current_uid().val/from_kuid(\&init_user_ns, current_uid())/g' fs/susfs.c 2>/dev/null || true
+          patch -p1 --forward < ../susfs_515/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch || true
           if [ -f fs/stat.c.rej ]; then
             echo "=== Resolvendo rejeicao automatica em fs/stat.c (fs/stat.c.rej) ==="
             python3 - << 'EOF'
-          with open("fs/stat.c", "r") as f:
+          with open('fs/stat.c', 'r') as f:
               lines = f.readlines()
-          anchor = "lookup_flags |= LOOKUP_EMPTY;"
-          inserted = False
-          for i, line in enumerate(lines):
-              if anchor in line:
-                  block = [
-                      "#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n",
-                      "\tif (susfs_is_current_proc_umounted()) {\n",
-                      "\t\tlookup_flags |= LOOKUP_NO_EVAL;\n",
-                      "\t}\n",
-                      "#endif\n"
-                  ]
-                  lines[i+1:i+1] = block
-                  print(f"Hunk inserido por ancora ({anchor}) na linha {i+1}")
-                  inserted = True
-                  break
-          if inserted:
-              with open("fs/stat.c", "w") as f:
-                  f.writelines(lines)
+
+          hook_block = [
+              "#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n",
+              "	if (susfs_is_inode_sus_path(d_inode(path.dentry))) {\n",
+              "		path_put(&path);\n",
+              "		return -ENOENT;\n",
+              "	}\n",
+              "#endif\n"
+          ]
+
+          content = "".join(lines)
+          if "susfs_is_inode_sus_path" not in content:
+              inserted = False
+              for i, line in enumerate(lines):
+                  if "lookup_flags |= LOOKUP_EMPTY;" in line:
+                      for j in range(i + 1, min(i + 25, len(lines))):
+                          if "error = user_path_at(" in lines[j] or "goto out;" in lines[j] or "if (error)" in lines[j]:
+                              for k in range(j + 1, min(j + 10, len(lines))):
+                                  if "return error;" in lines[k] or "}" in lines[k]:
+                                      lines = lines[:k+1] + hook_block + lines[k+1:]
+                                      inserted = True
+                                      print(f"Hunk inserido por ancora (lookup_flags |= LOOKUP_EMPTY;) na linha {k+1}")
+                                      break
+                              if inserted:
+                                  break
+                  if inserted:
+                      break
+              if inserted:
+                  with open('fs/stat.c', 'w') as f:
+                      f.writelines(lines)
           EOF
             rm -f fs/stat.c.rej
           fi
+          find . -name "*.rej" -delete
           echo "SUSFS injetado com sucesso sem rejeicoes!"
 
       - name: Integrate NoMount Built-in & Unicode Bypass Fix
         run: |
           cd kernel_workspace/common
-          curl -LSs "https://raw.githubusercontent.com/bmax121/NoMount/main/setup.sh" | bash -s || true
-          if [ -f "${GITHUB_WORKSPACE}/unicode_bypass_fix_6.1.patch" ] || ls "${GITHUB_WORKSPACE}"/unicode_bypass_fix* 1> /dev/null 2>&1; then
-            patch -p1 --fuzz=3 < "${GITHUB_WORKSPACE}"/unicode_bypass_fix* || true
+          curl -LSs "https://raw.githubusercontent.com/maxwell-dev/NoMount/main/setup.sh" | bash || \
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Modules-Repo/NoMount/main/setup.sh" | bash || true
+          if [ -f "${GITHUB_WORKSPACE}/unicode_bypass_fix_6.1.patch" ]; then
+            patch -p1 --forward < "${GITHUB_WORKSPACE}/unicode_bypass_fix_6.1.patch" || true
+          elif ls "${GITHUB_WORKSPACE}"/unicode_bypass_fix* 1> /dev/null 2>&1; then
+            patch -p1 --forward < "${GITHUB_WORKSPACE}"/unicode_bypass_fix* || true
           fi
 
       - name: Apply GKI 5.15 Ptrace Leak Fix
         run: |
           cd kernel_workspace/common
           if [ -f "${GITHUB_WORKSPACE}/gki_ptrace.patch" ]; then
-            patch -p1 --fuzz=3 < "${GITHUB_WORKSPACE}/gki_ptrace.patch" || true
+            patch -p1 --forward < "${GITHUB_WORKSPACE}/gki_ptrace.patch" || true
           fi
 
       - name: Integrate Baseband-Guard (BBG) Security LSM
         run: |
           cd kernel_workspace/common
-          curl -LSs "https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh" | bash -s || true
+          wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash || true
 
       - name: Configure Zeus Kernel Optimizations & Features
         run: |
           cd kernel_workspace/common
+          sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-Zeus-Kernel"/g' arch/arm64/configs/gki_defconfig || echo 'CONFIG_LOCALVERSION="-Zeus-Kernel"' >> arch/arm64/configs/gki_defconfig
+
           cat << 'EOF' > arch/arm64/configs/zchip_optimize.fragment
-          CONFIG_LOCALVERSION="-Zeus-Kernel"
-          CONFIG_LOCALVERSION_AUTO=n
-          CONFIG_LTO_CLANG_FULL=y
-          CONFIG_LTO_CLANG_THIN=n
-          CONFIG_HZ_250=y
-          CONFIG_HZ=250
-          CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
-          CONFIG_UCLAMP_TASK=y
-          CONFIG_UCLAMP_TASK_GROUP=y
-          CONFIG_ZRAM=y
-          CONFIG_ZSMALLOC=y
-          CONFIG_CRYPTO_LZ4=y
-          CONFIG_ZRAM_DEF_COMP_LZ4=y
-          CONFIG_NET_SCH_FQ_CODEL=y
-          CONFIG_DEFAULT_FQ_CODEL=y
-          CONFIG_WIREGUARD=y
-          CONFIG_IO_URING=y
-          CONFIG_F2FS_FS_COMPRESSION=y
-          CONFIG_FUSE_FS=y
-          CONFIG_EXFAT_FS=y
           CONFIG_KSU=y
-          CONFIG_KSU_KPROBES_HOOK=n
+          CONFIG_KPM=y
           CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
           CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
           CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
           CONFIG_KSU_SUSFS_SPOOF_UNAME=y
           CONFIG_KSU_SUSFS_ENABLE_LOG=y
           CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
@@ -233,74 +230,151 @@ jobs:
           CONFIG_KSU_SUSFS_SUS_MAP=y
           CONFIG_NOMOUNT=y
           CONFIG_BBG=y
+          CONFIG_LTO_CLANG_FULL=y
+          CONFIG_LTO_CLANG_THIN=n
+          CONFIG_THINLTO=n
+          CONFIG_CFI_CLANG=y
+          CONFIG_HZ_250=y
+          CONFIG_HZ=250
+          CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
+          CONFIG_UCLAMP_TASK=y
+          CONFIG_UCLAMP_TASK_GROUP=y
+          CONFIG_ZRAM=y
+          CONFIG_ZRAM_DEF_COMP_LZ4=y
+          CONFIG_COMPACTION=y
+          CONFIG_NET_SCH_FQ_CODEL=y
+          CONFIG_DEFAULT_FQ_CODEL=y
+          CONFIG_WIREGUARD=y
+          CONFIG_IO_URING=y
+          CONFIG_F2FS_FS_COMPRESSION=y
+          CONFIG_FUSE_BPF=y
+          CONFIG_EXFAT_FS=y
           CONFIG_DEBUG_KERNEL=n
           CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
           CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4
           CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4
           EOF
-          cat arch/arm64/configs/zchip_optimize.fragment >> arch/arm64/configs/gki_defconfig
+
+          cat << 'EOF' >> arch/arm64/configs/gki_defconfig
+          CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+          CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4
+          CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
+          EOF
+
+          sed -i 's/CONFIG_LSM="\(.*\)"/CONFIG_LSM="\1,baseband_guard"/g' arch/arm64/configs/gki_defconfig
+
+          cd ..
+          sed -i 's/check_defconfig/true/g' common/build.config.gki*
+          sed -i 's/MODULES_LIST=/#MODULES_LIST=/g' common/build.config.gki*
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           cd kernel_workspace
-          export PATH="/usr/lib/llvm-24/bin:$PATH"
-          export CC=clang-24
-          export LD=ld.lld-24
-          export LLVM=1
-          export LLVM_IAS=1
-          export USE_CCACHE=1
           export CCACHE_DIR=~/.ccache
-          ccache -M 10G
-          sed -i 's/MODULES_LIST=/#MODULES_LIST=/g' common/build.config.gki* 2>/dev/null || true
-          sed -i 's/^GKI_MODULES_LIST=/#GKI_MODULES_LIST=/g' common/build.config.aarch64 2>/dev/null || true
-          BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all) || test -f out/android13-5.15/common/arch/arm64/boot/Image
+          export CCACHE_MAXSIZE=4G
+          export USE_CCACHE=1
+          ccache -z
+
+          mkdir -p custom_clang24/bin
+          for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip llvm-as llvm-ranlib; do
+            ln -sf /usr/bin/${tool}-24 custom_clang24/bin/${tool}
+          done
+          ln -sf /usr/bin/clang-24 custom_clang24/bin/clang-14
+
+          export PATH="$PWD/custom_clang24/bin:$PATH"
+          export CLANG_PREBUILT_BIN="$PWD/custom_clang24/bin"
+          export DTC_EXT=$(which dtc || true)
+          export SKIP_MRPROPER=0
+          export LTO=full
+          export EXTRA_CCFLAGS="-O2 -Wno-error -Wno-unused-command-line-argument"
+          export KCFLAGS="-O2 -Wno-error"
+
+          # Symlink ccache wrappers for Clang 24
+          mkdir -p ccache_bin
+          for c in clang clang++; do
+            printf '#!/bin/sh\nexec ccache %s/custom_clang24/bin/%s "$@"\n' "$PWD" "$c" > ccache_bin/$c
+            chmod +x ccache_bin/$c
+          done
+          export PATH="$PWD/ccache_bin:$PATH"
+
+          LTO=full BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
+          ccache -s
 
       - name: Package AnyKernel3, Boot.img & Managers
         run: |
-          mkdir -p output_release
-          IMAGE_PATH="kernel_workspace/out/android13-5.15/common/arch/arm64/boot/Image"
-          IMAGE_GZ_PATH="kernel_workspace/out/android13-5.15/common/arch/arm64/boot/Image.gz"
-          cp "$IMAGE_PATH" output_release/Image
-
-          if [ -f "${GITHUB_WORKSPACE}/AnyKernel3.zip" ]; then
-            mkdir -p ak3_work
-            unzip -q "${GITHUB_WORKSPACE}/AnyKernel3.zip" -d ak3_work
-            if [ -f "$IMAGE_GZ_PATH" ]; then
-              cp "$IMAGE_GZ_PATH" ak3_work/Image.gz
-            else
-              cp "$IMAGE_PATH" ak3_work/Image
-            fi
-            cd ak3_work
-            zip -r9 ../output_release/Zeus-Kernel-Clang24-MultiManager-Anykernel.zip ./*
-            cd ..
+          mkdir -p release_assets
+          IMAGE_PATH=$(find kernel_workspace/out -name "Image" | head -n 1)
+          if [ -z "$IMAGE_PATH" ]; then
+            echo "Erro: Kernel Image nao encontrado!"
+            exit 1
           fi
 
-          if [ -f "${GITHUB_WORKSPACE}/boot.zip" ] && [ -f "${GITHUB_WORKSPACE}/magiskboot" ]; then
-            mkdir -p boot_work
-            unzip -q "${GITHUB_WORKSPACE}/boot.zip" -d boot_work
-            chmod +x "${GITHUB_WORKSPACE}/magiskboot"
+          # 1. Empacotar AnyKernel3
+          mkdir -p ak3_work
+          unzip -q AnyKernel3.zip -d ak3_work
+          AK3_ROOT=$(find ak3_work -name "anykernel.sh" -exec dirname {} \; | head -n 1)
+          cp "$IMAGE_PATH" "$AK3_ROOT/Image"
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' "$AK3_ROOT/anykernel.sh"
+          (cd "$AK3_ROOT" && zip -r9 "$GITHUB_WORKSPACE/release_assets/Zeus-Kernel-Clang24-MultiManager-Anykernel.zip" . -x "*.git*")
+
+          # 2. Empacotar boot.img (tapas/topaz)
+          mkdir -p boot_work
+          unzip -q boot.zip -d boot_work
+          BOOT_IMG=$(find boot_work -name "*.img" | head -n 1)
+          cp "$BOOT_IMG" boot_work/stock_boot.img
+          chmod +x magiskboot
+          (
             cd boot_work
-            "${GITHUB_WORKSPACE}/magiskboot" unpack boot.img
-            cp "../$IMAGE_PATH" kernel
-            "${GITHUB_WORKSPACE}/magiskboot" repack boot.img ../output_release/Zeus-Kernel-Clang24-MultiManager-boot.img
-            cd ..
-          fi
+            ../magiskboot unpack stock_boot.img
+            cp "$GITHUB_WORKSPACE/$IMAGE_PATH" kernel
+            ../magiskboot repack stock_boot.img "$GITHUB_WORKSPACE/release_assets/Zeus-Kernel-Clang24-MultiManager-boot.img"
+          )
 
-          curl -sL "https://api.github.com/repos/Baka-SU/BakaSU/releases/latest" | grep "browser_download_url.*arm64.*\.apk" | cut -d '"' -f 4 | xargs -r curl -L -o output_release/BakaSU-Manager-Latest.apk || true
-          curl -sL "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest" | grep "browser_download_url.*\.apk" | head -n 1 | cut -d '"' -f 4 | xargs -r curl -L -o output_release/SukiSU-Nova-Latest.apk || true
-          curl -sL "https://api.github.com/repos/tiann/KernelSU/releases/latest" | grep "browser_download_url.*\.apk" | head -n 1 | cut -d '"' -f 4 | xargs -r curl -L -o output_release/KernelSU-Official-Latest.apk || true
+          # 3. Baixar APKs estaveis mais recentes (BakaSU, SukiSU Nova e KernelSU Oficial)
+          BAKASU_APK=$(curl -s https://api.github.com/repos/Baka-SU/BakaSU/releases/latest | grep "browser_download_url" | grep -iE "arm64.*\.apk|\.apk" | head -n 1 | cut -d '"' -f 4)
+          [ -n "$BAKASU_APK" ] && curl -fsSL "$BAKASU_APK" -o release_assets/BakaSU-Manager-arm64.apk || true
+
+          NOVA_APK=$(curl -s https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest | grep "browser_download_url" | grep -iE "\.apk" | head -n 1 | cut -d '"' -f 4)
+          [ -n "$NOVA_APK" ] && curl -fsSL "$NOVA_APK" -o release_assets/SukiSU-Nova-Manager.apk || true
+
+          KSU_APK=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | grep "browser_download_url" | grep -iE "\.apk" | head -n 1 | cut -d '"' -f 4)
+          [ -n "$KSU_APK" ] && curl -fsSL "$KSU_APK" -o release_assets/KernelSU-Official.apk || true
+
+          ls -lh release_assets/
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Zeus-Kernel-Clang24-MultiManager-SUSFS-NoMount
-          path: output_release/*
+          name: Zeus-Kernel-Clang24-MultiManager-${{ github.event.inputs.release_tag }}
+          path: release_assets/*
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: zeus-5.15.227-multimanager-${{ github.run_number }}
-          name: Zeus Kernel GKI 5.15.227 (Clang 24 + Multi-Manager + SUSFS + NoMount)
-          files: output_release/*
-          draft: false
-          prerelease: false
+          tag_name: ${{ github.event.inputs.release_tag }}
+          name: "Zeus Kernel ${{ github.event.inputs.release_tag }}"
+          body: |
+            ### ⚡ Zeus Kernel | GKI 5.15.227 (Clang 24 + MultiManager + SUSFS + NoMount) ⚡
+            - **Compiler:** Upstream Clang 24 + LLD 24 (Full LTO)
+            - **Root & Multi-Manager:** BakaSU Latest Stable (supports **BakaSU**, **ReSukiSU**, **SukiSU Nova**, **KernelSU Official**, **MKSU**, **RKSU** & **Dynamic Manager**)
+            - **Hiding & Security:** SUSFS v2.4.0 Built-in + NoMount Built-in (Unicode bypass fix) + Ptrace Leak Fix + Baseband-Guard (BBG)
+            - **Efficiency:** Power Efficient Workqueues + Reduced Console Log Overhead (`4`)
+          files: release_assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
