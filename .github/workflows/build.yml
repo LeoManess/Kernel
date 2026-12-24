@@ -160,37 +160,30 @@ jobs:
           print(f"SukiSU Nova Signature -> size={sig_size}, hash={sig_hash}")
 
           targets = glob.glob("drivers/kernelsu/**/manager_sign.h", recursive=True) + \
-                    glob.glob("drivers/kernelsu/**/apk_sign.c", recursive=True)
+                    glob.glob("drivers/kernelsu/**/apk_sign.c", recursive=True) + \
+                    glob.glob("../KernelSU/**/manager_sign.h", recursive=True) + \
+                    glob.glob("../KernelSU/**/apk_sign.c", recursive=True)
 
+          injected = False
           for path in targets:
               with open(path, "r") as f:
                   content = f.read()
               if sig_hash in content:
                   print(f"Assinatura ja presente em {path}")
+                  injected = True
                   continue
-              if re.search(r'\[\]\s*=\s*\{', content):
-                  new_content = re.sub(
-                      r'(\[\]\s*=\s*\{)',
-                      f'\\1\n    {{ .size = {sig_size}, .hash = "{sig_hash}" }}, // SukiSU Nova',
-                      content,
-                      count=1
-                  )
+              pattern = r'(apk_sign_keys\[\]\s*=\s*\{)'
+              if re.search(pattern, content):
+                  entry = f'\\1\n    {{ {sig_size}, "{sig_hash}" }}, // SukiSU Nova'
+                  new_content = re.sub(pattern, entry, content, count=1)
                   with open(path, "w") as f:
                       f.write(new_content)
-                  print(f"Assinatura SukiSU Nova injetada em {path}")
-              elif "expected_manager_signs" in content or "KSU_MANAGER_SIZE" in content or "0x363" in content or "0x35c" in content or "0x377" in content:
-                  print(f"Conteudo de {path} (primeiras 40 linhas):")
-                  print("\n".join(content.splitlines()[:40]))
-                  new_content = re.sub(
-                      r'(\{[^\{\}]*0x[0-9a-fA-F]+[^\{\}]*\},?)',
-                      f'{{ .size = {sig_size}, .hash = "{sig_hash}" }},\n    \\1',
-                      content,
-                      count=1
-                  )
-                  if new_content != content:
-                      with open(path, "w") as f:
-                          f.write(new_content)
-                      print(f"Assinatura SukiSU Nova injetada via bloco em {path}")
+                  print(f"Assinatura SukiSU Nova injetada em apk_sign_keys dentro de {path}")
+                  injected = True
+
+          if not injected:
+              print("ERRO CRITICO: Nao foi possivel localizar apk_sign_keys em:", targets)
+              raise SystemExit(1)
           EOF
 
       - name: Inject SUSFS with WildKernels 5.15 Fixes
@@ -413,4 +406,14 @@ jobs:
           KERNEL_IMAGE=$(find gki_kernel/out -type f -name "Image" | head -n 1)
           if [ -z "$KERNEL_IMAGE" ] || [ ! -f "$KERNEL_IMAGE" ]; then
             echo "ERRO: Arquivo Image nao encontrado em gki_kernel/out!"
-           
+            find gki_kernel/out -maxdepth 4
+            exit 1
+          fi
+          echo "Kernel Image encontrado em: $KERNEL_IMAGE"
+
+          # 1. Empacota AnyKernel3 usando o AnyKernel3.zip local da raiz do repositorio
+          if [ ! -f "AnyKernel3.zip" ]; then
+            echo "ERRO: Arquivo AnyKernel3.zip nao encontrado na raiz do repositorio!"
+            exit 1
+          fi
+          unzip -q AnyKern
