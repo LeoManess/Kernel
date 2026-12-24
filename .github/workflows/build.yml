@@ -1,4 +1,4 @@
-name: Build Zeus Kernel GKI 5.15 (Clang 24 + MultiManager + NoMount + SUSFS + Ptrace + BBG)
+name: Build Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + SUSFS + Ptrace + BBG)
 
 on:
   workflow_dispatch:
@@ -75,68 +75,41 @@ jobs:
           fi
           "$AOSP_CLANG_DIR/bin/clang" --version
 
-      - name: Inject Latest Stable BakaSU (Multi-Manager Base)
+      - name: Inject Latest Stable BakaSU & SukiSU Nova Signature
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
-          BAKASU_TAG=$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/Baka-SU/BakaSU/releases/latest" | jq -r '.tag_name')
+          BAKASU_TAG=$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/Baka-SU/BakaSU/releases/latest | jq -r '.tag_name')
           echo "=== BakaSU Stable Tag: $BAKASU_TAG ==="
           if [ -n "$BAKASU_TAG" ] && [ "$BAKASU_TAG" != "null" ]; then
-            curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/${BAKASU_TAG}/kernel/setup.sh" | bash -s "$BAKASU_TAG" || \
-            curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
+            curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/${BAKASU_TAG}/kernel/setup.sh" | bash -s "$BAKASU_TAG" || curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
           else
             curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
           fi
-
-      - name: Inject SukiSU Nova Latest Stable Signature into Multi-Manager
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          python3 - << 'EOF'
+          python3 -c '
           import os, re, glob, json, struct, hashlib, urllib.request
-
           FALLBACK_SIZE = "0x35c"
           FALLBACK_HASH = "947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef"
-
-          def get_sukisu_nova_sig():
+          def get_sig():
               try:
                   token = os.environ.get("GITHUB_TOKEN", "")
                   headers = {"User-Agent": "ZeusKernel-Builder"}
                   if token:
                       headers["Authorization"] = f"Bearer {token}"
-                  req = urllib.request.Request(
-                      "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest",
-                      headers=headers
-                  )
+                  req = urllib.request.Request("https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest", headers=headers)
                   with urllib.request.urlopen(req, timeout=15) as r:
                       data = json.loads(r.read().decode())
-                  apk_url = None
-                  for asset in data.get("assets", []):
-                      name = asset.get("name", "")
-                      if name.endswith(".apk") and ("arm64" in name or "universal" in name or "release" in name):
-                          apk_url = asset["browser_download_url"]
-                          break
-                  if not apk_url:
-                      for asset in data.get("assets", []):
-                          if asset.get("name", "").endswith(".apk"):
-                              apk_url = asset["browser_download_url"]
-                              break
+                  apk_url = next((a["browser_download_url"] for a in data.get("assets", []) if a.get("name", "").endswith(".apk")), None)
                   if not apk_url:
                       return FALLBACK_SIZE, FALLBACK_HASH
-
-                  apk_path = "/tmp/sukisu_nova.apk"
-                  urllib.request.urlretrieve(apk_url, apk_path)
-                  with open(apk_path, "rb") as f:
-                      raw = f.read()
+                  urllib.request.urlretrieve(apk_url, "/tmp/sukisu_nova.apk")
+                  raw = open("/tmp/sukisu_nova.apk", "rb").read()
                   eocd = raw.rfind(b"\x50\x4b\x05\x06")
                   cd_offset = struct.unpack_from("<I", raw, eocd + 16)[0]
-                  magic = raw[cd_offset - 16:cd_offset]
-                  if magic == b"APK Sig Block 42":
+                  if raw[cd_offset - 16:cd_offset] == b"APK Sig Block 42":
                       block_size = struct.unpack_from("<Q", raw, cd_offset - 24)[0]
-                      block_start = cd_offset - 8 - block_size
-                      pos = block_start + 8
+                      pos = cd_offset - 8 - block_size + 8
                       end = cd_offset - 24
                       while pos < end:
                           pair_len, pair_id = struct.unpack_from("<QI", raw, pos)
@@ -153,31 +126,20 @@ jobs:
                               return hex(len(cert)), hashlib.sha256(cert).hexdigest()
                           pos += 8 + pair_len
               except Exception as e:
-                  print(f"Aviso API SukiSU-Nova ({e}), usando assinatura oficial fallback.")
+                  print(f"Aviso API SukiSU-Nova ({e}), usando fallback.")
               return FALLBACK_SIZE, FALLBACK_HASH
-
-          sig_size, sig_hash = get_sukisu_nova_sig()
-          print(f"SukiSU Nova Signature -> size={sig_size}, hash={sig_hash}")
-
-          targets = glob.glob("drivers/kernelsu/**/manager_sign.h", recursive=True) + \
-                    glob.glob("drivers/kernelsu/**/apk_sign.c", recursive=True) + \
-                    glob.glob("../KernelSU/**/manager_sign.h", recursive=True) + \
-                    glob.glob("../KernelSU/**/apk_sign.c", recursive=True)
-
+          sig_size, sig_hash = get_sig()
+          print(f"SukiSU Nova -> size={sig_size}, hash={sig_hash}")
+          targets = glob.glob("drivers/kernelsu/**/manager_sign.h", recursive=True) + glob.glob("drivers/kernelsu/**/apk_sign.c", recursive=True) + glob.glob("../KernelSU/**/manager_sign.h", recursive=True) + glob.glob("../KernelSU/**/apk_sign.c", recursive=True)
           for path in targets:
-              with open(path, "r") as f:
-                  content = f.read()
+              content = open(path).read()
               if sig_hash in content:
-                  print(f"Assinatura ja presente em {path}")
                   continue
-              pattern = r'(expected_manager_signs\[\]\s*=\s*\{)'
-              if re.search(pattern, content):
-                  entry = f'\\1\n    {{ .size = {sig_size}, .hash = "{sig_hash}" }}, // SukiSU Nova'
-                  new_content = re.sub(pattern, entry, content, count=1)
-                  with open(path, "w") as f:
-                      f.write(new_content)
-                  print(f"Assinatura SukiSU Nova injetada com sucesso em {path}")
-          EOF
+              if re.search(r"(expected_manager_signs\[\]\s*=\s*\{)", content):
+                  entry = f"\\1\n    {{ .size = {sig_size}, .hash = \"{sig_hash}\" }}, // SukiSU Nova"
+                  open(path, "w").write(re.sub(r"(expected_manager_signs\[\]\s*=\s*\{)", entry, content, count=1))
+                  print(f"Injetado em {path}")
+          '
 
       - name: Inject SUSFS with WildKernels 5.15 Fixes
         run: |
@@ -185,6 +147,7 @@ jobs:
           cd $GITHUB_WORKSPACE
 
           git clone --depth=1 -b gki-android13-5.15 https://gitlab.com/simonpunk/susfs4ksu.git susfs_515
+          # BakaSU ja possui integracao nativa com SUSFS
 
           cp -r susfs_515/kernel_patches/fs/* gki_kernel/common/fs/
           cp -r susfs_515/kernel_patches/include/linux/* gki_kernel/common/include/linux/
@@ -269,6 +232,9 @@ jobs:
               os.remove(rej_path)
           '
 
+
+
+          cd $GITHUB_WORKSPACE/gki_kernel/common
           REJ=$(find . -name '*.rej' -print -quit)
           if [ -n "$REJ" ]; then
             echo "ERRO CRITICO: SUSFS patch deixou rejeicao em $REJ"
@@ -390,9 +356,7 @@ jobs:
           FILES="arch/arm64/boot/Image" SKIP_DEFCONFIG_CHECK=1 SKIP_MRPROPER=1 SKIP_ABI=1 KMI_SYMBOL_LIST_STRICT_MODE=0 TRIM_NONLISTED_KMI=0 KCFLAGS="-Wno-error" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
-      - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package AnyKernel3, Stock Repack & Official KSU APK
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE
@@ -414,6 +378,18 @@ jobs:
           mv AnyKernel3-master AnyKernel3
           cp "$KERNEL_IMAGE" AnyKernel3/Image
           cd AnyKernel3
-          python3 - << 'EOF'
-          import os, re
-          s = open("anykernel.sh").re
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1;/g' anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|g' anykernel.sh
+          sed -i 's/dump_boot;/split_boot;/g' anykernel.sh
+          sed -i 's/write_boot;/flash_boot;/g' anykernel.sh
+          sed -i 's/device.name1=.*/device.name1=tapas/g' anykernel.sh
+          sed -i 's/device.name2=.*/device.name2=topaz/g' anykernel.sh
+          sed -i 's/device.name3=.*/device.name3=sapphire/g' anykernel.sh
+          sed -i 's/device.name4=.*/device.name4=sapphiren/g' anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + SUSFS + Ptrace + BBG)/g' anykernel.sh
+          [ -f tools/ak3-core.sh ] && sed -i 's|abort "Unable to determine active slot. Aborting...";|[ -z "\$SLOT" ] \&\& SLOT=\$(bootctl get-current-slot 2>/dev/null); case \$SLOT in 0) SLOT=_a;; 1) SLOT=_b;; esac; [ -z "\$SLOT" ] \&\& [ -e /dev/block/bootdevice/by-name/boot_a ] \&\& SLOT=_a; [ -z "\$SLOT" ] \&\& abort "Unable to determine active slot. Aborting...";|' tools/ak3-core.sh
+          zip -r9 ../Zeus-Kernel-Clang24-Official-KSU-Anykernel.zip * -x .git README.md *placeholder
+          cd ..
+
+    
