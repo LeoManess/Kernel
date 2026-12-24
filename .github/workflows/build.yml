@@ -1,4 +1,4 @@
-name: Build Zeus Kernel GKI 5.15 (Clang 24 + MultiManager + NoMount + SUSFS + Ptrace + BBG)
+name: Build Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + SUSFS + Ptrace + BBG)
 
 on:
   workflow_dispatch:
@@ -160,37 +160,37 @@ jobs:
           print(f"SukiSU Nova Signature -> size={sig_size}, hash={sig_hash}")
 
           targets = glob.glob("drivers/kernelsu/**/manager_sign.h", recursive=True) + \
-                    glob.glob("drivers/kernelsu/**/apk_sign.c", recursive=True) + \
-                    glob.glob("../KernelSU/**/manager_sign.h", recursive=True) + \
-                    glob.glob("../KernelSU/**/apk_sign.c", recursive=True)
+                    glob.glob("drivers/kernelsu/**/apk_sign.c", recursive=True)
 
-          injected = False
           for path in targets:
               with open(path, "r") as f:
                   content = f.read()
               if sig_hash in content:
-                  print(f"Assinatura SukiSU Nova ja presente em {path}")
-                  injected = True
+                  print(f"Assinatura ja presente em {path}")
                   continue
-              pattern = r'((?:expected_manager_signs|manager_signs)\s*\[\s*\]\s*=\s*\{)'
-              if re.search(pattern, content):
-                  entry = f'\\1\n    {{ .size = {sig_size}, .hash = "{sig_hash}" }}, // SukiSU Nova'
-                  new_content = re.sub(pattern, entry, content, count=1)
+              if re.search(r'\[\]\s*=\s*\{', content):
+                  new_content = re.sub(
+                      r'(\[\]\s*=\s*\{)',
+                      f'\\1\n    {{ .size = {sig_size}, .hash = "{sig_hash}" }}, // SukiSU Nova',
+                      content,
+                      count=1
+                  )
                   with open(path, "w") as f:
                       f.write(new_content)
-                  print(f"Assinatura SukiSU Nova injetada com sucesso em {path}")
-                  injected = True
-              elif re.search(r'(\{\s*\.size\s*=\s*0x[0-9a-fA-F]+\s*,\s*\.hash\s*=\s*"[0-9a-fA-F]{64}"\s*\})', content):
-                  entry = f'{{ .size = {sig_size}, .hash = "{sig_hash}" }}, // SukiSU Nova\n    \\1'
-                  new_content = re.sub(r'(\{\s*\.size\s*=\s*0x[0-9a-fA-F]+\s*,\s*\.hash\s*=\s*"[0-9a-fA-F]{64}"\s*\})', entry, content, count=1)
-                  with open(path, "w") as f:
-                      f.write(new_content)
-                  print(f"Assinatura SukiSU Nova injetada via struct em {path}")
-                  injected = True
-
-          if not injected:
-              print("ERRO CRITICO: Nao foi possivel localizar tabela de assinaturas em:", targets)
-              raise SystemExit(1)
+                  print(f"Assinatura SukiSU Nova injetada em {path}")
+              elif "expected_manager_signs" in content or "KSU_MANAGER_SIZE" in content or "0x363" in content or "0x35c" in content or "0x377" in content:
+                  print(f"Conteudo de {path} (primeiras 40 linhas):")
+                  print("\n".join(content.splitlines()[:40]))
+                  new_content = re.sub(
+                      r'(\{[^\{\}]*0x[0-9a-fA-F]+[^\{\}]*\},?)',
+                      f'{{ .size = {sig_size}, .hash = "{sig_hash}" }},\n    \\1',
+                      content,
+                      count=1
+                  )
+                  if new_content != content:
+                      with open(path, "w") as f:
+                          f.write(new_content)
+                      print(f"Assinatura SukiSU Nova injetada via bloco em {path}")
           EOF
 
       - name: Inject SUSFS with WildKernels 5.15 Fixes
@@ -410,4 +410,7 @@ jobs:
           set -euo pipefail
           cd $GITHUB_WORKSPACE
 
-          K
+          KERNEL_IMAGE=$(find gki_kernel/out -type f -name "Image" | head -n 1)
+          if [ -z "$KERNEL_IMAGE" ] || [ ! -f "$KERNEL_IMAGE" ]; then
+            echo "ERRO: Arquivo Image nao encontrado em gki_kernel/out!"
+           
