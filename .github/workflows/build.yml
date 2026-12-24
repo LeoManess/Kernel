@@ -164,19 +164,33 @@ jobs:
                     glob.glob("../KernelSU/**/manager_sign.h", recursive=True) + \
                     glob.glob("../KernelSU/**/apk_sign.c", recursive=True)
 
+          injected = False
           for path in targets:
               with open(path, "r") as f:
                   content = f.read()
               if sig_hash in content:
-                  print(f"Assinatura ja presente em {path}")
+                  print(f"Assinatura SukiSU Nova ja presente em {path}")
+                  injected = True
                   continue
-              pattern = r'(expected_manager_signs\[\]\s*=\s*\{)'
+              pattern = r'((?:expected_manager_signs|manager_signs)\s*\[\s*\]\s*=\s*\{)'
               if re.search(pattern, content):
                   entry = f'\\1\n    {{ .size = {sig_size}, .hash = "{sig_hash}" }}, // SukiSU Nova'
                   new_content = re.sub(pattern, entry, content, count=1)
                   with open(path, "w") as f:
                       f.write(new_content)
                   print(f"Assinatura SukiSU Nova injetada com sucesso em {path}")
+                  injected = True
+              elif re.search(r'(\{\s*\.size\s*=\s*0x[0-9a-fA-F]+\s*,\s*\.hash\s*=\s*"[0-9a-fA-F]{64}"\s*\})', content):
+                  entry = f'{{ .size = {sig_size}, .hash = "{sig_hash}" }}, // SukiSU Nova\n    \\1'
+                  new_content = re.sub(r'(\{\s*\.size\s*=\s*0x[0-9a-fA-F]+\s*,\s*\.hash\s*=\s*"[0-9a-fA-F]{64}"\s*\})', entry, content, count=1)
+                  with open(path, "w") as f:
+                      f.write(new_content)
+                  print(f"Assinatura SukiSU Nova injetada via struct em {path}")
+                  injected = True
+
+          if not injected:
+              print("ERRO CRITICO: Nao foi possivel localizar tabela de assinaturas em:", targets)
+              raise SystemExit(1)
           EOF
 
       - name: Inject SUSFS with WildKernels 5.15 Fixes
@@ -396,22 +410,4 @@ jobs:
           set -euo pipefail
           cd $GITHUB_WORKSPACE
 
-          KERNEL_IMAGE=$(find gki_kernel/out -type f -name "Image" | head -n 1)
-          if [ -z "$KERNEL_IMAGE" ] || [ ! -f "$KERNEL_IMAGE" ]; then
-            echo "ERRO: Arquivo Image nao encontrado em gki_kernel/out!"
-            find gki_kernel/out -maxdepth 4
-            exit 1
-          fi
-          echo "Kernel Image encontrado em: $KERNEL_IMAGE"
-
-          # 1. Empacota AnyKernel3 usando o AnyKernel3.zip local da raiz do repositorio
-          if [ ! -f "AnyKernel3.zip" ]; then
-            echo "ERRO: Arquivo AnyKernel3.zip nao encontrado na raiz do repositorio!"
-            exit 1
-          fi
-          unzip -q AnyKernel3.zip
-          mv AnyKernel3-master AnyKernel3
-          cp "$KERNEL_IMAGE" AnyKernel3/Image
-          cd AnyKernel3
-          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT
+          K
