@@ -413,4 +413,72 @@ jobs:
           unzip -q AnyKernel3.zip
           mv AnyKernel3-master AnyKernel3
           cp "$KERNEL_IMAGE" AnyKernel3/Image
-         
+         cd AnyKernel3
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1;/g' anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|g' anykernel.sh
+          sed -i 's/dump_boot;/split_boot;/g' anykernel.sh
+          sed -i 's/write_boot;/flash_boot;/g' anykernel.sh
+          sed -i 's/device.name1=.*/device.name1=tapas/g' anykernel.sh
+          sed -i 's/device.name2=.*/device.name2=topaz/g' anykernel.sh
+          sed -i 's/device.name3=.*/device.name3=sapphire/g' anykernel.sh
+          sed -i 's/device.name4=.*/device.name4=sapphiren/g' anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + SUSFS + Ptrace + BBG)/g' anykernel.sh
+          [ -f tools/ak3-core.sh ] && sed -i 's|abort "Unable to determine active slot. Aborting...";|[ -z "\$SLOT" ] \&\& SLOT=\$(bootctl get-current-slot 2>/dev/null); case \$SLOT in 0) SLOT=_a;; 1) SLOT=_b;; esac; [ -z "\$SLOT" ] \&\& [ -e /dev/block/bootdevice/by-name/boot_a ] \&\& SLOT=_a; [ -z "\$SLOT" ] \&\& abort "Unable to determine active slot. Aborting...";|' tools/ak3-core.sh
+          zip -r9 ../Zeus-Kernel-Clang24-Official-KSU-Anykernel.zip * -x .git README.md *placeholder
+          cd ..
+
+          # 2. Repack do boot.img (tapas/topaz) usando magiskboot local da raiz do repositorio
+          if [ -f "boot.zip" ]; then
+            if [ ! -f "magiskboot" ]; then
+              echo "ERRO: Arquivo magiskboot nao encontrado na raiz do repositorio!"
+              exit 1
+            fi
+            mkdir -p repack_work && cd repack_work
+            unzip -q ../boot.zip
+            cp ../magiskboot ./magiskboot
+            chmod +x ./magiskboot
+            ./magiskboot unpack boot.img
+            cp "../$KERNEL_IMAGE" kernel
+            ./magiskboot repack boot.img ../Zeus-Kernel-Clang24-Official-KSU-boot.img
+            cd ..
+          fi
+
+          # 3. Download APK Oficial do KernelSU
+          KSU_TAG=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
+          KSU_APK_URL=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          if [ -n "$KSU_APK_URL" ] && [ "$KSU_APK_URL" != "null" ]; then
+            curl -fsSL -o "KernelSU-${KSU_TAG}-Official.apk" "$KSU_APK_URL"
+          fi
+
+          # 4. Download Modulo ReSuSFS
+          RESUSFS_URL=$(curl -fsSL "https://api.github.com/repos/ahmed-alnassif/ReSuSFS/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".zip")) | .browser_download_url' | head -n 1)
+          if [ -n "$RESUSFS_URL" ] && [ "$RESUSFS_URL" != "null" ]; then
+            curl -fsSL -o "ReSuSFS-latest.zip" "$RESUSFS_URL"
+          fi
+
+          rm -rf gki_kernel
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zeus-Kernel-Clang24-Release
+          path: |
+            Zeus-Kernel-Clang24-Official-KSU-Anykernel.zip
+            Zeus-Kernel-Clang24-Official-KSU-boot.img
+            KernelSU-*-Official.apk
+            ReSuSFS-latest.zip
+          if-no-files-found: error
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: zeus-v5.15-clang24-${{ github.run_number }}
+          name: Zeus Kernel GKI 5.15 (Clang 24 + Official KSU + NoMount + SUSFS + BBG) #${{ github.run_number }}
+          make_latest: true
+          files: |
+            Zeus-Kernel-Clang24-Official-KSU-Anykernel.zip
+            Zeus-Kernel-Clang24-Official-KSU-boot.img
+            KernelSU-*-Official.apk
+            ReSuSFS-latest.zip
+          generate_release_notes: true
