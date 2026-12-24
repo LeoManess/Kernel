@@ -75,7 +75,7 @@ jobs:
           fi
           "$AOSP_CLANG_DIR/bin/clang" --version
 
-      - name: Inject Latest Stable BakaSU (Multi-Manager Base)
+      - name: Inject Latest Stable BakaSU & SukiSU Nova Signature
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -89,11 +89,6 @@ jobs:
             curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
           fi
 
-      - name: Inject SukiSU Nova Latest Stable Signature into Multi-Manager
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd $GITHUB_WORKSPACE/gki_kernel/common
           python3 - << 'EOF'
           import os, re, glob, json, struct, hashlib, urllib.request
 
@@ -172,18 +167,17 @@ jobs:
                   print(f"Assinatura ja presente em {path}")
                   injected = True
                   continue
-              pattern = r'(apk_sign_keys\[\]\s*=\s*\{)'
-              if re.search(pattern, content):
-                  entry = f'\\1\n    {{ {sig_size}, "{sig_hash}" }}, // SukiSU Nova'
-                  new_content = re.sub(pattern, entry, content, count=1)
-                  with open(path, "w") as f:
-                      f.write(new_content)
-                  print(f"Assinatura SukiSU Nova injetada em apk_sign_keys dentro de {path}")
-                  injected = True
-
+              if "apk_sign_keys" in content and "{" in content:
+                  m = re.search(r'(apk_sign_keys\s*\[\s*\]\s*=\s*\{)', content)
+                  if m:
+                      entry = f'\n    {{ {sig_size}, "{sig_hash}" }}, // SukiSU Nova'
+                      new_content = content[:m.end()] + entry + content[m.end():]
+                      with open(path, "w") as f:
+                          f.write(new_content)
+                      print(f"Assinatura SukiSU Nova injetada em apk_sign_keys de {path}: {entry.strip()}")
+                      injected = True
           if not injected:
-              print("ERRO CRITICO: Nao foi possivel localizar apk_sign_keys em:", targets)
-              raise SystemExit(1)
+              raise SystemExit("ERRO: Nao foi possivel localizar apk_sign_keys para injetar assinatura do SukiSU Nova!")
           EOF
 
       - name: Inject SUSFS with WildKernels 5.15 Fixes
@@ -416,4 +410,7 @@ jobs:
             echo "ERRO: Arquivo AnyKernel3.zip nao encontrado na raiz do repositorio!"
             exit 1
           fi
-          unzip -q AnyKern
+          unzip -q AnyKernel3.zip
+          mv AnyKernel3-master AnyKernel3
+          cp "$KERNEL_IMAGE" AnyKernel3/Image
+         
