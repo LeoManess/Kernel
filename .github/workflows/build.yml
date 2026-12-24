@@ -75,7 +75,7 @@ jobs:
           fi
           "$AOSP_CLANG_DIR/bin/clang" --version
 
-      - name: Inject Latest Official Stable BakaSU (Multi-Manager Base)
+      - name: Inject Latest Stable BakaSU (Multi-Manager Base)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -390,9 +390,7 @@ jobs:
           FILES="arch/arm64/boot/Image" SKIP_DEFCONFIG_CHECK=1 SKIP_MRPROPER=1 SKIP_ABI=1 KMI_SYMBOL_LIST_STRICT_MODE=0 TRIM_NONLISTED_KMI=0 KCFLAGS="-Wno-error" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh -j$(nproc --all)
           ccache -s
 
-      - name: Package AnyKernel3, Stock Repack & Managers
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package AnyKernel3, Stock Repack, Official KSU APK & ReSuSFS
         run: |
           set -euo pipefail
           cd $GITHUB_WORKSPACE
@@ -415,4 +413,5 @@ jobs:
           cp "$KERNEL_IMAGE" AnyKernel3/Image
           cd AnyKernel3
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
-          sed -i 's/IS_SLOT_
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1;/g' anykernel.sh
+          sed
