@@ -90,14 +90,6 @@ jobs:
             patch -p1 --forward < "$GITHUB_WORKSPACE/gki_ptrace.patch" || true
           fi
 
-      - name: Integrate Baseband-Guard (BBG) Security LSM
-        run: |
-          cd $GITHUB_WORKSPACE/gki_kernel/common
-          curl -LSs https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
-          if ! grep -q "baseband_guard" security/Kconfig; then
-            sed -i 's/selinux,/selinux,baseband_guard,/g' security/Kconfig
-          fi
-
       - name: Configure Zeus Kernel Optimizations & Features
         run: |
           cd $GITHUB_WORKSPACE/gki_kernel/common
@@ -125,8 +117,6 @@ jobs:
             'CONFIG_FUSE_BPF=y' \
             'CONFIG_EXFAT_FS=y' \
             'CONFIG_SECCOMP=y' \
-            'CONFIG_BBG=y' \
-            'CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,integrity,selinux,baseband_guard,smack,tomoyo,apparmor,bpf"' \
             'CONFIG_UAPI_HEADER_TEST=n' \
             'CONFIG_HEADERS_INSTALL=n' \
             > arch/arm64/configs/zchip_optimize.fragment
